@@ -1,0 +1,7 @@
+node_modules
+dist
+.git
+.env
+.env.local
+.baileys_auth
+npm-debug.log*
