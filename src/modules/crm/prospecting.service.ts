@@ -1,35 +1,69 @@
+import { discoverProspects } from "./prospecting-intelligence.service.js";
+
 type SearchInput = { segment: string; city: string; ibgeCode: string; state: string; limit: number };
 
 const segmentQueries: Record<string, string[]> = {
   Tecnologia: ['["office"="it"]', '["office"="software"]'],
   Educação: ['["amenity"="school"]', '["amenity"="college"]', '["amenity"="university"]'],
   Resíduos: ['["amenity"="recycling"]', '["amenity"="waste_transfer_station"]', '["recycling"]'],
-  Construção: ['["office"="construction"]', '["craft"="builder"]'],
+  Construção: ['["office"="construction"]', '["craft"="builder"]', '["office"="architect"]', '["shop"="building_materials"]'],
   Logística: ['["office"="logistics"]', '["amenity"="freight_terminal"]', '["industrial"="warehouse"]'],
   SST: ['["office"="occupational_safety"]', '["healthcare"="occupational_therapy"]'],
 };
+const segmentNamePatterns: Record<string, string> = {
+  Tecnologia: "tecnologia|software|informática|sistemas|automação|dados digitais",
+  Educação: "escola|colégio|faculdade|universidade|educação|ensino|curso",
+  Resíduos: "resíduos|reciclagem|saneamento|ambiental|coleta",
+  Construção: "construtor|construção|construtora|engenharia|engenheiro|obras|obra civil|empreiteira|edificações|arquitetura",
+  Logística: "logística|transportes|transportadora|armazém|armazenagem|frete",
+  SST: "segurança do trabalho|medicina do trabalho|sst|ocupacional",
+};
 
 function escapeOverpass(value: string) { return value.replace(/["\\]/g, "\\$&"); }
+function normalizeSegment(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase("pt-BR");
+}
+function isCommercialConstructionLead(name: string, tags: Record<string, string>) {
+  const normalizedName = normalizeSegment(name);
+  if (/^(rua|avenida|av\.?|estrada|rodovia|travessa|praca|largo)\b/.test(normalizedName)) return false;
+  if (/biblioteca|cantina|laboratorio|programa|tutorial|especializacao|diretorio academico|coordenacao|departamento|universidade|faculdade|secretaria|associacao atletica|nucleo de atendimento|engenharia computacional/.test(normalizedName)) return false;
+  const taggedBusiness = tags.office === "construction"
+    || tags.office === "architect"
+    || tags.shop === "building_materials"
+    || tags.craft === "builder";
+  // Match whole terms: "obras" inside "Petrobras" must not make a fuel station
+  // look like a construction company.
+  const namedBusiness = /(^|[^a-z0-9])(construtor[a-z]*|construca[a-z]*|empreiteir[a-z]*|edificac[a-z]*|arquitetur[a-z]*|obras? civis?)(?=$|[^a-z0-9])/.test(normalizedName)
+    || (/(^|[^a-z0-9])engenhari[a-z]*(?=$|[^a-z0-9])/.test(normalizedName)
+      && normalizedName.split(/\s+/).length >= 3);
+  return taggedBusiness || namedBusiness;
+}
 
 async function queryOverpass(query: string) {
   const endpoints = [
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.nchc.org.tw/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
   ];
+  const failures: string[] = [];
   for (const endpoint of endpoints) {
     try {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "FllatechCRM/1.0 (manual prospecting)" },
         body: new URLSearchParams({ data: query }),
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(15000),
       });
       if (response.ok) return response.json() as Promise<{ elements?: Array<{ id: number; tags?: Record<string, string> }> }>;
+      failures.push(`${new URL(endpoint).hostname}: HTTP ${response.status}`);
     } catch {
+      failures.push(`${new URL(endpoint).hostname}: indisponível ou timeout`);
       // Try the next public Overpass mirror when a shared instance is busy.
     }
   }
-  throw new Error("A fonte pública está ocupada. Aguarde alguns segundos e tente novamente.");
+  console.warn("All public Overpass mirrors failed", failures);
+  throw new Error("As fontes públicas do OpenStreetMap estão temporariamente indisponíveis. Tente novamente em instantes.");
 }
 
 function boundsFromCoordinates(value: unknown, bounds = [Infinity, Infinity, -Infinity, -Infinity]): number[] {
@@ -44,25 +78,38 @@ function boundsFromCoordinates(value: unknown, bounds = [Infinity, Infinity, -In
 }
 
 export async function searchProspects(input: SearchInput) {
+  const webOpportunities = await discoverProspects(input);
+  if (webOpportunities.length) return webOpportunities;
+
+  // OpenStreetMap remains a last-resort source when search snippets cannot be
+  // qualified into company records. It is intentionally not the primary search.
   const geometryResponse = await fetch(`https://servicodados.ibge.gov.br/api/v3/malhas/municipios/${escapeOverpass(input.ibgeCode)}?formato=application/vnd.geo+json`, { signal: AbortSignal.timeout(10000) });
   if (!geometryResponse.ok) throw new Error("Não foi possível localizar o município informado.");
   const geometry = await geometryResponse.json() as { features?: Array<{ geometry?: { coordinates?: unknown } }> };
   const bounds = boundsFromCoordinates(geometry.features?.[0]?.geometry?.coordinates);
   if (!Number.isFinite(bounds[0])) throw new Error("Não foi possível delimitar a área do município.");
-  const tags = segmentQueries[input.segment] ?? ['["office"]', '["shop"]', '["craft"]', '["industrial"]'];
+  const normalizedInput = normalizeSegment(input.segment);
+  const knownSegment = Object.keys(segmentQueries).find((segment) =>
+    normalizedInput.includes(normalizeSegment(segment)) || normalizeSegment(segment).includes(normalizedInput),
+  );
+  const tags = knownSegment ? segmentQueries[knownSegment] : ['["office"]', '["shop"]', '["craft"]', '["industrial"]'];
+  const namePattern = knownSegment
+    ? segmentNamePatterns[knownSegment]
+    : input.segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const box = bounds.join(",");
-  const query = `[out:json][timeout:12];( ${tags.map((tag) => `nwr["name"]${tag}(${box});`).join(" ")} );out center tags;`;
+  const query = `[out:json][timeout:20];( ${tags.map((tag) => `nwr["name"]${tag}(${box});`).join(" ")} nwr["name"~"${escapeOverpass(namePattern)}",i](${box}); );out center tags;`;
   const body = await queryOverpass(query);
   const seen = new Set<string>();
   return (body.elements ?? []).flatMap((item) => {
     const tags = item.tags ?? {}; const companyName = tags.name?.trim();
+    if (knownSegment === "Construção" && companyName && !isCommercialConstructionLead(companyName, tags)) return [];
     if (!companyName || seen.has(companyName.toLowerCase())) return [];
     seen.add(companyName.toLowerCase());
     const email = tags.email || tags["contact:email"] || "";
     const phone = tags.phone || tags["contact:phone"] || "";
     const website = tags.website || tags["contact:website"] || "";
     const score = Math.min(95, 45 + (website ? 15 : 0) + (phone ? 15 : 0) + (email ? 20 : 0));
-    return [{ id: `osm-${item.id}`, companyName, segment: input.segment, city: input.city, state: input.state, email, phone, website, score, reason: email ? "Contato público disponível e segmento compatível." : "Segmento compatível; complete o contato antes do disparo." }];
+    return [{ id: `osm-${item.id}`, companyName, segment: input.segment, city: input.city, state: input.state, email, phone, website, score, reason: email ? "Contato público disponível e segmento compatível." : "Segmento compatível; complete o contato antes do disparo.", sourceUrl: "https://www.openstreetmap.org/", sourceTitle: "OpenStreetMap (fonte complementar)" }];
   }).sort((a, b) => b.score - a.score).slice(0, input.limit);
 }
 
