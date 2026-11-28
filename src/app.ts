@@ -330,17 +330,34 @@ app.post("/api/admin/prospecting/qualify", requireAdminAuth, async (request, res
   }
 });
 app.post("/api/admin/crm/leads/:leadId/whatsapp", requireAdminAuth, async (request, response) => { const parsed=whatsappMessageSchema.safeParse(request.body); if(!parsed.success){response.status(400).json({message:"Invalid WhatsApp payload"});return;} const result=await sendLeadWhatsapp(String(request.params.leadId),parsed.data.message,request.adminUser?.username??"Admin"); if(!result){response.status(404).json({message:"Lead not found"});return;} response.status(result.status === "failed" ? 502 : 200).json({result}); });
-app.get("/api/admin/crm/whatsapp/conversations", requireAdminAuth, async (_request,response)=>{ response.json({ conversations: await listWhatsappConversations() }); });
+app.get("/api/admin/crm/whatsapp/conversations", requireAdminAuth, async (_request,response)=>{
+  try {
+    response.json({ conversations: await listWhatsappConversations() });
+  } catch (error) {
+    console.error("Failed to list WhatsApp conversations", error);
+    response.status(500).json({ message: "Não foi possível carregar as conversas do WhatsApp." });
+  }
+});
 app.get("/api/admin/crm/whatsapp/conversations/:remoteJid/messages", requireAdminAuth, async (request,response)=>{
   const parsed=whatsappRemoteJidSchema.safeParse(request.params.remoteJid);
   if(!parsed.success){response.status(400).json({message:"Conversa WhatsApp inválida."});return;}
-  response.json({ messages: await listWhatsappMessages(parsed.data) });
+  try {
+    response.json({ messages: await listWhatsappMessages(parsed.data) });
+  } catch (error) {
+    console.error("Failed to list WhatsApp messages", error);
+    response.status(500).json({ message: "Não foi possível carregar as mensagens desta conversa." });
+  }
 });
 app.post("/api/admin/crm/whatsapp/conversations/:remoteJid/read", requireAdminAuth, async (request,response)=>{
   const parsed=whatsappRemoteJidSchema.safeParse(request.params.remoteJid);
   if(!parsed.success){response.status(400).json({message:"Conversa WhatsApp inválida."});return;}
-  await markWhatsappConversationRead(parsed.data);
-  response.status(204).end();
+  try {
+    await markWhatsappConversationRead(parsed.data);
+    response.status(204).end();
+  } catch (error) {
+    console.error("Failed to mark WhatsApp conversation as read", error);
+    response.status(500).json({ message: "Não foi possível atualizar a leitura da conversa." });
+  }
 });
 app.post("/api/admin/crm/whatsapp/conversations/:remoteJid/messages", requireAdminAuth, async (request,response)=>{
   const target=whatsappRemoteJidSchema.safeParse(request.params.remoteJid);

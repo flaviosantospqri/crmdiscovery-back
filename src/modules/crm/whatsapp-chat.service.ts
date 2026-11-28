@@ -142,10 +142,10 @@ export async function listWhatsappConversations() {
        SELECT m.*,
          ROW_NUMBER() OVER (PARTITION BY remote_jid ORDER BY message_at DESC, created_at DESC) AS position,
          COUNT(*) FILTER (WHERE direction='inbound' AND read_at IS NULL) OVER (PARTITION BY remote_jid) AS unread_count,
-         FIRST_VALUE(contact_name) OVER (PARTITION BY remote_jid ORDER BY CASE WHEN contact_name IS NULL THEN 1 ELSE 0 END, message_at DESC) AS contact_name
+         FIRST_VALUE(contact_name) OVER (PARTITION BY remote_jid ORDER BY CASE WHEN contact_name IS NULL THEN 1 ELSE 0 END, message_at DESC) AS last_contact_name
        FROM crm_whatsapp_messages m
      )
-     SELECT r.remote_jid,r.content,r.direction,r.status,r.message_at,r.unread_count,r.contact_name,
+     SELECT r.remote_jid,r.content,r.direction,r.status,r.message_at,r.unread_count,r.last_contact_name,
        lead.id AS lead_id,lead.full_name,lead.company_name,lead.pipeline_stage,lead.temperature
      FROM ranked r
      LEFT JOIN LATERAL (
@@ -161,7 +161,7 @@ export async function listWhatsappConversations() {
   return rows.map((row) => ({
     remoteJid: row.remote_jid,
     phone: String(row.remote_jid).split("@")[0],
-    name: row.full_name ?? row.contact_name ?? String(row.remote_jid).split("@")[0],
+    name: row.full_name ?? row.last_contact_name ?? String(row.remote_jid).split("@")[0],
     lead: row.lead_id ? {
       id: row.lead_id,
       fullName: row.full_name,
