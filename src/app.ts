@@ -39,9 +39,11 @@ import {
   manualLeadSchema,
   prospectingSearchSchema,
   prospectingEnrichSchema,
+  prospectingQualificationSchema,
   whatsappMessageSchema,
 } from "./modules/crm/crm.schema.js";
 import { enrichProspectWebsite, searchProspects } from "./modules/crm/prospecting.service.js";
+import { qualifyProspect } from "./modules/crm/prospecting-intelligence.service.js";
 import {
   archiveCrmLead,
   createInteraction,
@@ -310,6 +312,15 @@ app.post("/api/admin/crm/leads/:leadId/interactions", requireAdminAuth, async (r
 app.post("/api/admin/crm/leads", requireAdminAuth, async (request, response) => { const parsed=manualLeadSchema.safeParse(request.body); if(!parsed.success){response.status(400).json({message:"Invalid manual lead payload",issues:parsed.error.flatten()});return;} const lead=await createManualCrmLead(parsed.data,request.adminUser?.username??"Admin"); response.status(201).json({lead}); });
 app.post("/api/admin/prospecting/search", requireAdminAuth, async (request, response) => { const parsed = prospectingSearchSchema.safeParse(request.body); if (!parsed.success) { response.status(400).json({ message: "Invalid prospecting search", issues: parsed.error.flatten() }); return; } try { response.json({ opportunities: await searchProspects(parsed.data) }); } catch (error) { response.status(502).json({ message: error instanceof Error ? error.message : "Não foi possível consultar a fonte aberta." }); } });
 app.post("/api/admin/prospecting/enrich", requireAdminAuth, async (request, response) => { const parsed = prospectingEnrichSchema.safeParse(request.body); if (!parsed.success) { response.status(400).json({ message: "Informe uma URL válida." }); return; } try { response.json({ enrichment: await enrichProspectWebsite(parsed.data.website) }); } catch (error) { response.status(400).json({ message: error instanceof Error ? error.message : "Não foi possível consultar este site." }); } });
+app.post("/api/admin/prospecting/qualify", requireAdminAuth, async (request, response) => {
+  const parsed = prospectingQualificationSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ message: "Dados da empresa inválidos para a pesquisa." }); return; }
+  try { response.json({ qualification: await qualifyProspect(parsed.data) }); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : "Não foi possível pesquisar esta empresa com o Gemini.";
+    response.status(message.startsWith("GEMINI_API_KEY") || message.startsWith("TAVILY_API_KEY") ? 503 : 502).json({ message });
+  }
+});
 app.post("/api/admin/crm/leads/:leadId/whatsapp", requireAdminAuth, async (request, response) => { const parsed=whatsappMessageSchema.safeParse(request.body); if(!parsed.success){response.status(400).json({message:"Invalid WhatsApp payload"});return;} const result=await sendLeadWhatsapp(String(request.params.leadId),parsed.data.message,request.adminUser?.username??"Admin"); if(!result){response.status(404).json({message:"Lead not found"});return;} response.status(result.status === "failed" ? 502 : 200).json({result}); });
 app.get("/api/admin/crm/email-templates", requireAdminAuth, async (_request,response)=>{response.json({templates:await listTemplates()});});
 app.post("/api/admin/crm/email-templates", requireAdminAuth, async (request,response)=>{const parsed=emailTemplateSchema.safeParse(request.body);if(!parsed.success){response.status(400).json({message:"Invalid template payload"});return;}response.status(201).json({id:await saveTemplate(parsed.data,request.adminUser?.username??"Admin")});});

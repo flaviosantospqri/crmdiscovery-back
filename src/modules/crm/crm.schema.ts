@@ -39,12 +39,27 @@ export const manualLeadSchema = z.object({
   city: z.string().trim().max(120).optional().default(""),
   state: z.string().trim().max(40).optional().default(""),
   source: z.string().trim().max(120).optional().default("Manual"),
+  contactStatus: z.enum(contactStatuses).optional(),
+  pipelineStage: z.enum(pipelineStages).nullable().optional(),
+  researchSummary: z.string().trim().max(5000).optional(),
+  researchSources: z.array(z.object({
+    title: z.string().trim().max(300),
+    url: z.string().url().max(2048).refine((value) => /^https?:\/\//i.test(value)),
+  })).max(8).optional().default([]),
 });
 export const prospectingSearchSchema = z.object({
   segment: z.string().trim().min(2).max(120).default("Educação"),
   city: z.string().trim().min(2).max(120),
   ibgeCode: z.string().trim().regex(/^\d{7}$/),
   state: z.string().trim().max(40).optional().default(""),
-  limit: z.coerce.number().int().min(1).max(20).default(10),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
 });
 export const prospectingEnrichSchema = z.object({ website: z.string().url().max(2048) });
+export const prospectingQualificationSchema = z.object({
+  companyName: z.string().trim().min(2).max(200),
+  segment: z.string().trim().min(2).max(120),
+  city: z.string().trim().min(2).max(120),
+  state: z.string().trim().max(40).default(""),
+  website: z.string().url().max(2048).optional().or(z.literal("")),
+  phone: z.string().trim().max(40).optional().default(""),
+});

@@ -156,6 +156,14 @@ Observacoes importantes:
 - o endpoint `GET /health` mostra o estado atual da conexao do WhatsApp e do canal de e-mail
 - Baileys e uma integracao nao oficial; use somente para alertas internos nesse MVP
 
+## Pesquisa inteligente de prospeccao com Gemini
+
+Configure `TAVILY_API_KEY` e `GEMINI_API_KEY` somente no ambiente do backend (por exemplo, nos secrets do Render). A busca pública municipal existente continua encontrando empresas; a ação de pesquisa de decisor consulta a web via Tavily e envia trechos e fontes para o Gemini qualificar. O CRM mostra as fontes junto com possíveis nomes e cargos; ao adicionar um decisor, a timeline preserva a evidência e os links. A equipe deve confirmar o vínculo atual e o canal antes do contato. Telefones encontrados são tratados como canais públicos da empresa, não como números pessoais do decisor.
+
+O Gemini deve sugerir nomes e cargos apenas quando encontrar fontes que sustentem a associação com a empresa. As sugestões precisam ser conferidas antes do contato. O Google Search Grounding do Gemini não é usado para formar registros do CRM: seus termos limitam guardar/analisar os resultados ou coletar links para formar uma base. A Tavily documenta que registros derivados de resultados podem ser exportados para CRM, respeitando os direitos e termos dos sites de origem.
+
+A assinatura Gemini Pro de consumidor não inclui automaticamente a chave/cota da Gemini API; chamadas da API seguem os limites e a cobrança próprios do projeto Google AI. Use a modalidade paga da API para produção e não coloque chaves no frontend.
+
 ## GCP recomendado para esse MVP
 
 Arquitetura recomendada:

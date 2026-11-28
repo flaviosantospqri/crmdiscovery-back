@@ -16,11 +16,24 @@ export async function deleteCrmLead(id: string) { const result = await pool.quer
 export async function createInteraction(id: string, input: z.infer<typeof interactionSchema>, owner: string) { await addInteraction(id, owner, input.type, input.summary, input.content); return getCrmLead(id); }
 export async function createManualCrmLead(input: z.infer<typeof manualLeadSchema>, owner: string) {
   const result = await pool.query(
-    `INSERT INTO leads (full_name, company_name, email, phone, service_type, project_stage, budget_range, desired_timeline, project_goal, challenge_description, source, conversion_type, qualification_status, contact_status, temperature, job_title, city, state, owner_name)
-     VALUES ($1,$2,$3,$4,'Prospecção ativa','Não informado','Não informado','Não informado','Contato incluído pela operação comercial','Contato cadastrado manualmente','$5','Prospecção ativa','new','not_contacted','cold',$6,$7,$8,$9) RETURNING id`,
-    [input.fullName, input.companyName, input.email, input.phone || null, input.source, input.jobTitle || null, input.city || null, input.state || null, owner],
+    `INSERT INTO leads (full_name, company_name, email, phone, service_type, project_stage, budget_range, desired_timeline, project_goal, challenge_description, source, conversion_type, qualification_status, contact_status, temperature, pipeline_stage, job_title, city, state, owner_name)
+     VALUES ($1,$2,$3,$4,'Prospecção ativa','Não informado','Não informado','Não informado','Contato incluído pela operação comercial','Contato cadastrado manualmente','$5','Prospecção ativa','new',$6,'cold',$7,$8,$9,$10,$11) RETURNING id`,
+    [input.fullName, input.companyName, input.email, input.phone || null, input.source, input.contactStatus || "not_contacted", input.pipelineStage || null, input.jobTitle || null, input.city || null, input.state || null, owner],
   );
   await addInteraction(result.rows[0].id, owner, "lead_created", "Contato cadastrado manualmente");
+  if (input.pipelineStage) {
+    await addInteraction(result.rows[0].id, owner, "pipeline_entered", "Lead adicionado ao Pipeline");
+  }
+  if (input.researchSummary) {
+    const sources = input.researchSources.map((source) => `${source.title}: ${source.url}`).join("\n");
+    await addInteraction(
+      result.rows[0].id,
+      owner,
+      "prospecting_research",
+      `Pesquisa pública assistida para ${input.fullName}`,
+      [input.researchSummary, sources ? `Fontes:\n${sources}` : ""].filter(Boolean).join("\n\n"),
+    );
+  }
   return getCrmLead(result.rows[0].id);
 }
 export async function sendLeadWhatsapp(id: string, message: string, owner: string) { const lead = await getCrmLead(id); if (!lead) return null; const result = await sendWhatsappMessage(String(lead.phone || lead.telephone), message); await addInteraction(id, owner, "whatsapp_sent", result.status === "sent" ? "WhatsApp enviado" : "Tentativa de WhatsApp", message); return result; }
