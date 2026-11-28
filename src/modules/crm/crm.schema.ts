@@ -63,7 +63,9 @@ export const prospectingQualificationSchema = z.object({
   state: z.string().trim().max(40).default(""),
   website: z.string().url().max(2048).optional().or(z.literal("")),
   phone: z.string().trim().max(40).optional().default(""),
+  email: z.string().trim().max(254).optional().default(""),
+  cnpj: z.string().trim().max(24).optional().default(""),
   sourceTitle: z.string().trim().max(300).optional().default(""),
   sourceUrl: z.string().url().max(2048).optional().or(z.literal("")),
-  sourceExcerpt: z.string().trim().max(1800).optional().default(""),
+  sourceExcerpt: z.string().trim().max(10000).optional().default(""),
 });
