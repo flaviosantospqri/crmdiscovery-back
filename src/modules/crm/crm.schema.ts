@@ -4,8 +4,10 @@ export const pipelineStages = ["new_lead", "contact_pending", "contact_made", "w
 export const qualificationStatuses = ["new", "reviewing", "qualified", "unqualified"] as const;
 export const contactStatuses = ["not_contacted", "contact_made", "no_response", "responded", "meeting_scheduled", "not_interested"] as const;
 export const temperatures = ["hot", "warm", "cold"] as const;
+export const crmRecordTypes = ["lead", "company_target"] as const;
 
 export const crmLeadPatchSchema = z.object({
+  recordType: z.enum(crmRecordTypes).optional(),
   fullName: z.string().trim().min(1).max(160).optional(),
   companyName: z.string().trim().min(1).max(200).optional(),
   email: z.string().trim().email().max(320).or(z.literal("")).optional(),
@@ -33,6 +35,7 @@ export const whatsappRemoteJidSchema = z.string().trim().min(8).max(100).regex(/
 export const emailTemplateSchema = z.object({ name: z.string().trim().min(1).max(160), subject: z.string().trim().min(1).max(500), category: z.string().trim().min(1).max(80), contentHtml: z.string().trim().min(1).max(100000) });
 export const campaignSchema = z.object({ leadIds: z.array(z.string().uuid()).min(1).max(1000), templateId: z.string().uuid().nullable().optional(), subject: z.string().trim().min(1).max(500), contentHtml: z.string().trim().min(1).max(100000) });
 export const manualLeadSchema = z.object({
+  recordType: z.enum(crmRecordTypes).optional().default("lead"),
   fullName: z.string().trim().min(1).max(160),
   companyName: z.string().trim().min(1).max(200),
   qualificationStatus: z.enum(qualificationStatuses).optional().default("new"),
