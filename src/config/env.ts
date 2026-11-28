@@ -25,7 +25,6 @@ const envSchema = z.object({
   ADMIN_TOKEN_SECRET: z.string().trim().optional(),
   ADMIN_SESSION_TTL_HOURS: z.coerce.number().int().positive().default(168),
   GEMINI_API_KEY: z.string().trim().optional(),
-  TAVILY_API_KEY: z.string().trim().optional(),
   WHATSAPP_NOTIFICATIONS_ENABLED: booleanFromString(false),
   WHATSAPP_BAILEYS_AUTH_DIR: z.string().default(".baileys_auth"),
   WHATSAPP_BAILEYS_GROUP_JID: z.string().optional(),

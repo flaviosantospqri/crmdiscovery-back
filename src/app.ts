@@ -318,7 +318,7 @@ app.post("/api/admin/prospecting/qualify", requireAdminAuth, async (request, res
   try { response.json({ qualification: await qualifyProspect(parsed.data) }); }
   catch (error) {
     const message = error instanceof Error ? error.message : "Não foi possível pesquisar esta empresa com o Gemini.";
-    response.status(message.startsWith("GEMINI_API_KEY") || message.startsWith("TAVILY_API_KEY") ? 503 : 502).json({ message });
+    response.status(message.startsWith("GEMINI_API_KEY") ? 503 : 502).json({ message });
   }
 });
 app.post("/api/admin/crm/leads/:leadId/whatsapp", requireAdminAuth, async (request, response) => { const parsed=whatsappMessageSchema.safeParse(request.body); if(!parsed.success){response.status(400).json({message:"Invalid WhatsApp payload"});return;} const result=await sendLeadWhatsapp(String(request.params.leadId),parsed.data.message,request.adminUser?.username??"Admin"); if(!result){response.status(404).json({message:"Lead not found"});return;} response.status(result.status === "failed" ? 502 : 200).json({result}); });

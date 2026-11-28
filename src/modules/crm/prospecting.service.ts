@@ -1,4 +1,4 @@
-import { discoverProspects } from "./prospecting-intelligence.service.js";
+import { searchPublicCompanies } from "./public-company-registry.service.js";
 
 type SearchInput = { segment: string; city: string; ibgeCode: string; state: string; limit: number };
 
@@ -41,10 +41,10 @@ function isCommercialConstructionLead(name: string, tags: Record<string, string>
 
 async function queryOverpass(query: string) {
   const endpoints = [
+    "https://ovp.dresel.systems/api-sa/interpreter",
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.nchc.org.tw/api/interpreter",
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
   ];
   const failures: string[] = [];
   for (const endpoint of endpoints) {
@@ -109,23 +109,43 @@ async function searchOpenStreetMap(input: SearchInput) {
 }
 
 export async function searchProspects(input: SearchInput) {
-  const webSearch = await discoverProspects(input);
-  if (webSearch.opportunities.length) {
-    return { opportunities: webSearch.opportunities, fallbackResults: [], note: webSearch.note };
+  let registryOpportunities: Awaited<ReturnType<typeof searchPublicCompanies>> = [];
+  let registryError = "";
+  try {
+    registryOpportunities = await searchPublicCompanies(input);
+  } catch (error) {
+    registryError = error instanceof Error ? error.message : "A base pública de CNPJ está indisponível.";
   }
 
   let mapOpportunities: Awaited<ReturnType<typeof searchOpenStreetMap>> = [];
   let mapError = "";
-  try {
-    mapOpportunities = await searchOpenStreetMap(input);
-  } catch (error) {
-    mapError = error instanceof Error ? error.message : "A fonte municipal está indisponível.";
+  if (registryOpportunities.length < input.limit) {
+    try {
+      mapOpportunities = await searchOpenStreetMap({ ...input, limit: input.limit - registryOpportunities.length });
+    } catch (error) {
+      mapError = error instanceof Error ? error.message : "O OpenStreetMap está indisponível.";
+    }
   }
 
-  const note = mapOpportunities.length
-    ? webSearch.note
-    : [webSearch.note, mapError].filter(Boolean).join(" ");
-  return { opportunities: mapOpportunities, fallbackResults: webSearch.fallbackResults, note };
+  const seen = new Set(registryOpportunities.map((item) => String(item.cnpj || item.companyName).toLocaleLowerCase("pt-BR")));
+  const opportunities = [
+    ...registryOpportunities,
+    ...mapOpportunities.filter((item) => {
+      const key = String(item.companyName).toLocaleLowerCase("pt-BR");
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }),
+  ].slice(0, input.limit);
+  const note = opportunities.length
+    ? [
+      registryOpportunities.length ? `${registryOpportunities.length} empresa(s) com CNPJ ativo na base pública da Receita Federal` : "",
+      mapOpportunities.length ? `${mapOpportunities.length} estabelecimentos comerciais identificados no OpenStreetMap` : "",
+      "Os resultados são empresas identificadas, não páginas de diretório.",
+      opportunities.length < input.limit ? `Foram encontradas ${opportunities.length} de ${input.limit} solicitadas.` : "",
+    ].filter(Boolean).join(". ")
+    : [registryError, mapError].filter(Boolean).join(" ") || "As fontes públicas não localizaram empresas para este nicho e município. Nenhuma página de diretório foi apresentada como lead.";
+  return { opportunities, fallbackResults: [], note };
 }
 export async function enrichProspectWebsite(website: string) {
   const target = new URL(website);

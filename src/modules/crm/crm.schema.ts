@@ -65,6 +65,11 @@ export const prospectingQualificationSchema = z.object({
   phone: z.string().trim().max(40).optional().default(""),
   email: z.string().trim().max(254).optional().default(""),
   cnpj: z.string().trim().max(24).optional().default(""),
+  publicDecisionMakers: z.array(z.object({
+    name: z.string().trim().max(160),
+    title: z.string().trim().max(160).default(""),
+    joinedAt: z.string().trim().max(20).default(""),
+  })).max(15).optional().default([]),
   sourceTitle: z.string().trim().max(300).optional().default(""),
   sourceUrl: z.string().url().max(2048).optional().or(z.literal("")),
   sourceExcerpt: z.string().trim().max(10000).optional().default(""),
