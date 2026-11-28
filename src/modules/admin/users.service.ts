@@ -50,8 +50,15 @@ async function verifyPassword(password: string, stored: string) {
 export async function ensureBootstrapAdmin() {
   if (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD) return;
   const existing = await pool.query(`SELECT id FROM crm_users WHERE LOWER(username)=LOWER($1)`, [env.ADMIN_USERNAME]);
-  if (existing.rowCount) return;
   const passwordHash = await hashPassword(env.ADMIN_PASSWORD);
+  if (existing.rows[0]) {
+    await pool.query(
+      `UPDATE crm_users SET password_hash=$2, role='admin', updated_at=NOW() WHERE id=$1`,
+      [existing.rows[0].id, passwordHash],
+    );
+    return;
+  }
+
   await pool.query(
     `INSERT INTO crm_users(username,email,display_name,password_hash,role)
      VALUES($1,$2,$3,$4,'admin') ON CONFLICT DO NOTHING`,
@@ -60,7 +67,6 @@ export async function ensureBootstrapAdmin() {
 }
 
 export async function authenticateCrmUser(username: string, password: string) {
-  await ensureBootstrapAdmin();
   const result = await pool.query(`SELECT ${USER_COLUMNS}, password_hash FROM crm_users WHERE LOWER(username)=LOWER($1)`, [username]);
   const row = result.rows[0];
   if (!row || !row.is_active || !(await verifyPassword(password, row.password_hash))) return null;
