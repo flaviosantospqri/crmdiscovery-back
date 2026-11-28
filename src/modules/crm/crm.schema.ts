@@ -1,0 +1,50 @@
+import { z } from "zod";
+
+export const pipelineStages = ["new_lead", "contact_pending", "contact_made", "waiting_reply", "meeting_scheduled", "proposal_sent", "negotiation", "won", "lost"] as const;
+export const qualificationStatuses = ["new", "reviewing", "qualified", "unqualified"] as const;
+export const contactStatuses = ["not_contacted", "contact_made", "no_response", "responded", "meeting_scheduled", "not_interested"] as const;
+export const temperatures = ["hot", "warm", "cold"] as const;
+
+export const crmLeadPatchSchema = z.object({
+  fullName: z.string().trim().min(1).max(160).optional(),
+  companyName: z.string().trim().min(1).max(200).optional(),
+  email: z.string().trim().email().max(320).or(z.literal("")).optional(),
+  phone: z.string().trim().max(40).optional(),
+  qualificationStatus: z.enum(qualificationStatuses).optional(),
+  contactStatus: z.enum(contactStatuses).optional(),
+  temperature: z.enum(temperatures).optional(),
+  pipelineStage: z.enum(pipelineStages).nullable().optional(),
+  ownerName: z.string().trim().max(160).optional(),
+  jobTitle: z.string().trim().max(160).optional(),
+  telephone: z.string().trim().max(40).optional(),
+  city: z.string().trim().max(120).optional(),
+  state: z.string().trim().max(40).optional(),
+  estimatedValue: z.number().nonnegative().nullable().optional(),
+  nextActionType: z.string().trim().max(120).nullable().optional(),
+  nextActionAt: z.string().datetime().nullable().optional(),
+  nextActionNote: z.string().trim().max(2000).nullable().optional(),
+});
+
+export const archiveLeadSchema = z.object({ reason: z.string().trim().max(500).optional().default("") });
+export const interactionSchema = z.object({ type: z.string().trim().min(1).max(80), summary: z.string().trim().min(1).max(500), content: z.string().trim().max(10000).optional().default("") });
+export const whatsappMessageSchema = z.object({ message: z.string().trim().min(1).max(5000) });
+export const emailTemplateSchema = z.object({ name: z.string().trim().min(1).max(160), subject: z.string().trim().min(1).max(500), category: z.string().trim().min(1).max(80), contentHtml: z.string().trim().min(1).max(100000) });
+export const campaignSchema = z.object({ leadIds: z.array(z.string().uuid()).min(1).max(1000), templateId: z.string().uuid().nullable().optional(), subject: z.string().trim().min(1).max(500), contentHtml: z.string().trim().min(1).max(100000) });
+export const manualLeadSchema = z.object({
+  fullName: z.string().trim().min(1).max(160),
+  companyName: z.string().trim().min(1).max(200),
+  email: z.string().trim().email().max(320).or(z.literal("")).optional().default(""),
+  phone: z.string().trim().max(40).optional().default(""),
+  jobTitle: z.string().trim().max(160).optional().default(""),
+  city: z.string().trim().max(120).optional().default(""),
+  state: z.string().trim().max(40).optional().default(""),
+  source: z.string().trim().max(120).optional().default("Manual"),
+});
+export const prospectingSearchSchema = z.object({
+  segment: z.string().trim().min(2).max(120).default("Educação"),
+  city: z.string().trim().min(2).max(120),
+  ibgeCode: z.string().trim().regex(/^\d{7}$/),
+  state: z.string().trim().max(40).optional().default(""),
+  limit: z.coerce.number().int().min(1).max(20).default(10),
+});
+export const prospectingEnrichSchema = z.object({ website: z.string().url().max(2048) });

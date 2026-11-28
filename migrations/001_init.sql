@@ -27,6 +27,17 @@ CREATE INDEX IF NOT EXISTS leads_created_at_idx ON leads (created_at DESC);
 CREATE INDEX IF NOT EXISTS leads_status_idx ON leads (status);
 CREATE INDEX IF NOT EXISTS leads_email_idx ON leads (email);
 
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS conversion_type TEXT NOT NULL DEFAULT 'Solicitação de orçamento';
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS landing_url TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS utm_source TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS utm_medium TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS utm_campaign TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS utm_term TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS utm_content TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS referrer TEXT;
+
+CREATE INDEX IF NOT EXISTS leads_conversion_type_idx ON leads (conversion_type);
+
 CREATE TABLE IF NOT EXISTS lead_notifications (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   lead_id UUID NOT NULL REFERENCES leads(id) ON DELETE CASCADE,

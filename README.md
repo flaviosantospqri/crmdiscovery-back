@@ -1,6 +1,6 @@
 # Discovery Service Backend
 
-API para receber leads da landing page, persistir em PostgreSQL e disparar notificacoes para um grupo interno de WhatsApp.
+API para receber leads da landing page, persistir em PostgreSQL e disparar notificacoes para um grupo interno de WhatsApp e por e-mail.
 
 ## Stack
 
@@ -8,11 +8,18 @@ API para receber leads da landing page, persistir em PostgreSQL e disparar notif
 - Express
 - PostgreSQL
 - Baileys para alertas internos no WhatsApp
+- Zoho SMTP para notificacoes por e-mail
 
 ## Endpoints
 
 - `GET /health`
 - `POST /api/leads`
+
+## Acessos de usuários do CRM
+
+O primeiro acesso administrativo é criado a partir de `ADMIN_USERNAME` e `ADMIN_PASSWORD` no ambiente, com `ADMIN_TOKEN_SECRET` configurado. Depois do primeiro login, administradores podem cadastrar usuários comerciais e outros administradores pelo módulo **Usuários** do CRM. As senhas são armazenadas com hash scrypt; contas podem ser desativadas ou removidas pela administração. O sistema protege o último administrador ativo.
+
+No Render, configure também `CORS_ORIGIN=https://discovery.fllatech.com.br`. A aplicação executa as migrations ao iniciar, incluindo a tabela de usuários.
 
 ## Rodando localmente
 
@@ -45,6 +52,57 @@ VITE_API_BASE_URL=http://localhost:8080
 ```
 
 Com isso, ao enviar `/solicitar-proposta`, o lead entra no banco e o backend tenta disparar a notificacao no grupo.
+
+## E-mail via Zoho SMTP
+
+Configuracao minima:
+
+```env
+EMAIL_NOTIFICATIONS_ENABLED=true
+EMAIL_FROM=contato@seudominio.com
+EMAIL_FROM_NAME=Discovery By Fllatech
+EMAIL_INTERNAL_TO=voce@seudominio.com,socia@seudominio.com
+ZOHO_SMTP_HOST=smtp.zoho.com
+ZOHO_SMTP_PORT=587
+ZOHO_SMTP_SECURE=false
+ZOHO_SMTP_USER=contato@seudominio.com
+ZOHO_SMTP_PASS=sua_senha_ou_app_password
+```
+
+Opcional:
+
+```env
+EMAIL_REPLY_TO=comercial@seudominio.com
+EMAIL_SUBJECT_PREFIX=Novo lead Discovery
+EMAIL_AUTO_REPLY_ENABLED=true
+```
+
+Observacoes:
+
+- se a conta Zoho usar 2FA, normalmente voce vai precisar usar `Application-specific Password`
+- o backend envia um e-mail interno quando entra lead
+- opcionalmente, tambem envia um e-mail automatico de confirmacao para o lead
+- o endpoint `GET /health` passa a mostrar se o canal de e-mail esta habilitado e configurado
+- para disparos de prospeccao em lote com nomes de empresas que tenham acentos, prefira o script por arquivo UTF-8 em vez de passar a organizacao direto por argumento de terminal
+
+### Disparo de prospeccao em lote
+
+Crie um arquivo JSON em UTF-8 com esta estrutura:
+
+```json
+[
+  {
+    "email": "contato@empresa.com.br",
+    "recipientOrganization": "Colégio Exemplo"
+  }
+]
+```
+
+Depois rode:
+
+```bash
+npm run send:outreach:batch -- instituicoes_cold ./outreach/arquivo.json
+```
 
 ## Payload esperado
 
@@ -94,7 +152,8 @@ Observacoes importantes:
 
 - a sessao do WhatsApp fica salva em `.baileys_auth`
 - se o WhatsApp ainda nao estiver autenticado, o lead continua sendo salvo no banco e a notificacao fica registrada como `skipped`
-- o endpoint `GET /health` mostra o estado atual da conexao do WhatsApp
+- se o e-mail ainda nao estiver configurado, o lead continua sendo salvo no banco e a notificacao por e-mail fica registrada como `skipped`
+- o endpoint `GET /health` mostra o estado atual da conexao do WhatsApp e do canal de e-mail
 - Baileys e uma integracao nao oficial; use somente para alertas internos nesse MVP
 
 ## GCP recomendado para esse MVP

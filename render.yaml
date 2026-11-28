@@ -1,0 +1,58 @@
+services:
+  - type: web
+    name: crmdiscovery-back
+    runtime: node
+    region: oregon
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    disk:
+      name: baileys-session
+      mountPath: /opt/render/project/src/.baileys_auth
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: PORT
+        value: "10000"
+      - key: WHATSAPP_BAILEYS_AUTH_DIR
+        value: ".baileys_auth"
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_TOKEN_SECRET
+        sync: false
+      - key: ADMIN_SESSION_TTL_HOURS
+        value: "168"
+      - key: WHATSAPP_NOTIFICATIONS_ENABLED
+        sync: false
+      - key: WHATSAPP_BAILEYS_GROUP_JID
+        sync: false
+      - key: WHATSAPP_BAILEYS_GROUP_SUBJECT
+        sync: false
+      - key: WHATSAPP_MESSAGE_PREFIX
+        sync: false
+      - key: EMAIL_NOTIFICATIONS_ENABLED
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: EMAIL_FROM_NAME
+        sync: false
+      - key: EMAIL_REPLY_TO
+        sync: false
+      - key: ZOHO_SMTP_HOST
+        sync: false
+      - key: ZOHO_SMTP_PORT
+        sync: false
+      - key: ZOHO_SMTP_SECURE
+        sync: false
+      - key: ZOHO_SMTP_USER
+        sync: false
+      - key: ZOHO_SMTP_PASS
+        sync: false

@@ -8,6 +8,7 @@ import makeWASocket, {
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import path from "node:path";
+import QRCode from "qrcode";
 import { env } from "../config/env.js";
 import type { LeadRecord } from "../modules/leads/lead.repository.js";
 
@@ -40,6 +41,7 @@ let runtimeState: WhatsappRuntimeState = env.WHATSAPP_NOTIFICATIONS_ENABLED ? "i
 let lastConnectionError: string | null = null;
 let resolvedGroupJid: string | null = env.WHATSAPP_BAILEYS_GROUP_JID?.trim() || null;
 let pairingCodeRequested = false;
+let latestQrCodeDataUrl: string | null = null;
 
 function formatLeadMessage(lead: LeadRecord) {
   const priorityText = lead.priorities.length > 0 ? lead.priorities.join(", ") : "Nao informadas";
@@ -50,6 +52,7 @@ function formatLeadMessage(lead: LeadRecord) {
     `Empresa: ${lead.companyName}`,
     `Email: ${lead.email}`,
     `Telefone: ${lead.phone || "Nao informado"}`,
+    `Tipo de conversao: ${lead.conversionType}`,
     `Modalidade: ${lead.serviceType}`,
     `Fase: ${lead.projectStage}`,
     `Prazo: ${lead.desiredTimeline}`,
@@ -60,7 +63,11 @@ function formatLeadMessage(lead: LeadRecord) {
 }
 
 function normalizeComparisonValue(value: string) {
-  return value.trim().toLocaleLowerCase("pt-BR");
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "")
+    .toLocaleLowerCase("pt-BR");
 }
 
 function describeConnectionError(error: unknown) {
@@ -129,6 +136,16 @@ function attachSocketListeners(sock: WASocket, saveCreds: () => Promise<void>) {
 
     if (update.qr) {
       runtimeState = "connecting";
+      void QRCode.toDataURL(update.qr, {
+        margin: 1,
+        width: 360,
+      })
+        .then((dataUrl: string) => {
+          latestQrCodeDataUrl = dataUrl;
+        })
+        .catch((error: unknown) => {
+          console.error("Failed to generate WhatsApp QR code image", error);
+        });
       console.log("WhatsApp QR code updated. Scan the terminal QR to connect the lead notifier.");
     }
 
@@ -136,6 +153,7 @@ function attachSocketListeners(sock: WASocket, saveCreds: () => Promise<void>) {
       runtimeState = "open";
       lastConnectionError = null;
       pairingCodeRequested = false;
+      latestQrCodeDataUrl = null;
       console.log("WhatsApp lead notifier connected.");
     }
 
@@ -147,6 +165,7 @@ function attachSocketListeners(sock: WASocket, saveCreds: () => Promise<void>) {
       socket = null;
       socketPromise = null;
       pairingCodeRequested = false;
+      latestQrCodeDataUrl = null;
       lastConnectionError =
         statusCode === DisconnectReason.loggedOut
           ? "WhatsApp session logged out. Re-authenticate the Baileys session."
@@ -285,8 +304,13 @@ export function getWhatsappStatus() {
     provider: env.WHATSAPP_NOTIFICATIONS_ENABLED ? WHATSAPP_PROVIDER : "disabled",
     state: runtimeState,
     lastError: lastConnectionError,
+    hasPendingQrCode: latestQrCodeDataUrl !== null,
     targetGroup: env.WHATSAPP_BAILEYS_GROUP_JID || env.WHATSAPP_BAILEYS_GROUP_SUBJECT || null,
   };
+}
+
+export function getWhatsappQrCodeDataUrl() {
+  return latestQrCodeDataUrl;
 }
 
 export async function notifyWhatsappGroup(lead: LeadRecord): Promise<NotificationResult> {
@@ -362,5 +386,35 @@ export async function notifyWhatsappGroup(lead: LeadRecord): Promise<Notificatio
       status: "failed",
       errorMessage,
     };
+  }
+}
+
+/** Sends through the same Baileys socket used by lead notifications. */
+export async function sendWhatsappMessage(phone: string, text: string): Promise<NotificationResult> {
+  if (!env.WHATSAPP_NOTIFICATIONS_ENABLED) {
+    return { provider: WHATSAPP_PROVIDER, status: "skipped", reason: "WhatsApp notifications are disabled" };
+  }
+
+  const digits = phone.replace(/\D/g, "");
+  const brazilianNumber = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
+  if (brazilianNumber.length < 12) {
+    return { provider: WHATSAPP_PROVIDER, status: "failed", errorMessage: "A valid WhatsApp number is required" };
+  }
+
+  try {
+    const sock = await getConnectedSocket();
+    const jid = `${brazilianNumber}@s.whatsapp.net`;
+    const registered = await sock.onWhatsApp(jid);
+    if (!registered?.[0]?.exists) {
+      return { provider: WHATSAPP_PROVIDER, status: "failed", errorMessage: "Este número não está disponível no WhatsApp" };
+    }
+    const response = await sock.sendMessage(jid, { text });
+    return {
+      provider: WHATSAPP_PROVIDER,
+      status: "sent",
+      responseBody: { key: response?.key, messageTimestamp: response?.messageTimestamp },
+    };
+  } catch (error) {
+    return { provider: WHATSAPP_PROVIDER, status: "failed", errorMessage: describeConnectionError(error) };
   }
 }
