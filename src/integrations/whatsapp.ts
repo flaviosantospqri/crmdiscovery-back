@@ -1,10 +1,14 @@
 import { Boom } from "@hapi/boom";
+import { EventEmitter } from "node:events";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
   isJidGroup,
   type ConnectionState,
   type WASocket,
+  type WAMessage,
+  type WAMessageKey,
+  type WAMessageUpdate,
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import path from "node:path";
@@ -42,6 +46,7 @@ let lastConnectionError: string | null = null;
 let resolvedGroupJid: string | null = env.WHATSAPP_BAILEYS_GROUP_JID?.trim() || null;
 let pairingCodeRequested = false;
 let latestQrCodeDataUrl: string | null = null;
+export const whatsappChatEvents = new EventEmitter();
 
 function formatLeadMessage(lead: LeadRecord) {
   const priorityText = lead.priorities.length > 0 ? lead.priorities.join(", ") : "Nao informadas";
@@ -126,6 +131,18 @@ function scheduleReconnect() {
 function attachSocketListeners(sock: WASocket, saveCreds: () => Promise<void>) {
   sock.ev.on("creds.update", () => {
     void saveCreds();
+  });
+
+  sock.ev.on("messages.upsert", (event: { messages: WAMessage[]; type: string }) => {
+    whatsappChatEvents.emit("messages.upsert", event);
+  });
+
+  sock.ev.on("messaging-history.set", (event: { messages: WAMessage[] }) => {
+    whatsappChatEvents.emit("messaging-history.set", event);
+  });
+
+  sock.ev.on("messages.update", (updates: WAMessageUpdate[]) => {
+    whatsappChatEvents.emit("messages.update", updates);
   });
 
   sock.ev.on("connection.update", (update: Partial<ConnectionState>) => {
@@ -416,5 +433,47 @@ export async function sendWhatsappMessage(phone: string, text: string): Promise<
     };
   } catch (error) {
     return { provider: WHATSAPP_PROVIDER, status: "failed", errorMessage: describeConnectionError(error) };
+  }
+}
+
+/** Sends one chat message through the existing Baileys session. */
+export async function sendWhatsappChatMessage(remoteJid: string, text: string): Promise<NotificationResult> {
+  if (!env.WHATSAPP_NOTIFICATIONS_ENABLED) {
+    return { provider: WHATSAPP_PROVIDER, status: "skipped", reason: "WhatsApp notifications are disabled" };
+  }
+
+  const jid = remoteJid.includes("@")
+    ? remoteJid
+    : `${remoteJid.replace(/\D/g, "")}@s.whatsapp.net`;
+  if (!/^(\d{8,20}@s\.whatsapp\.net|[a-zA-Z0-9._-]{4,80}@lid)$/.test(jid)) {
+    return { provider: WHATSAPP_PROVIDER, status: "failed", errorMessage: "Um número válido de WhatsApp é necessário" };
+  }
+
+  try {
+    const sock = await getConnectedSocket();
+    if (jid.endsWith("@s.whatsapp.net")) {
+      const registered = await sock.onWhatsApp(jid);
+      if (!registered?.[0]?.exists) {
+        return { provider: WHATSAPP_PROVIDER, status: "failed", errorMessage: "Este número não está disponível no WhatsApp" };
+      }
+    }
+    const response = await sock.sendMessage(jid, { text });
+    return {
+      provider: WHATSAPP_PROVIDER,
+      status: "sent",
+      responseBody: { key: response?.key, messageTimestamp: response?.messageTimestamp },
+    };
+  } catch (error) {
+    return { provider: WHATSAPP_PROVIDER, status: "failed", errorMessage: describeConnectionError(error) };
+  }
+}
+
+/** Marks messages as read on the user's connected WhatsApp device when available. */
+export async function markWhatsappMessagesRead(keys: WAMessageKey[]) {
+  if (!socket || runtimeState !== "open" || keys.length === 0) return;
+  try {
+    await socket.readMessages(keys);
+  } catch (error) {
+    console.warn("Could not send WhatsApp read receipt", describeConnectionError(error));
   }
 }

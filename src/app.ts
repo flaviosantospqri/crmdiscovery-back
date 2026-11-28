@@ -41,6 +41,8 @@ import {
   prospectingEnrichSchema,
   prospectingQualificationSchema,
   whatsappMessageSchema,
+  whatsappChatMessageSchema,
+  whatsappRemoteJidSchema,
 } from "./modules/crm/crm.schema.js";
 import { enrichProspectWebsite, searchProspects } from "./modules/crm/prospecting.service.js";
 import { qualifyProspect } from "./modules/crm/prospecting-intelligence.service.js";
@@ -61,6 +63,12 @@ import {
   sendCampaign,
   sendLeadWhatsapp,
 } from "./modules/crm/crm.service.js";
+import {
+  listWhatsappConversations,
+  listWhatsappMessages,
+  markWhatsappConversationRead,
+  sendWhatsappConversationMessage,
+} from "./modules/crm/whatsapp-chat.service.js";
 
 export const app = express();
 
@@ -322,6 +330,29 @@ app.post("/api/admin/prospecting/qualify", requireAdminAuth, async (request, res
   }
 });
 app.post("/api/admin/crm/leads/:leadId/whatsapp", requireAdminAuth, async (request, response) => { const parsed=whatsappMessageSchema.safeParse(request.body); if(!parsed.success){response.status(400).json({message:"Invalid WhatsApp payload"});return;} const result=await sendLeadWhatsapp(String(request.params.leadId),parsed.data.message,request.adminUser?.username??"Admin"); if(!result){response.status(404).json({message:"Lead not found"});return;} response.status(result.status === "failed" ? 502 : 200).json({result}); });
+app.get("/api/admin/crm/whatsapp/conversations", requireAdminAuth, async (_request,response)=>{ response.json({ conversations: await listWhatsappConversations() }); });
+app.get("/api/admin/crm/whatsapp/conversations/:remoteJid/messages", requireAdminAuth, async (request,response)=>{
+  const parsed=whatsappRemoteJidSchema.safeParse(request.params.remoteJid);
+  if(!parsed.success){response.status(400).json({message:"Conversa WhatsApp inválida."});return;}
+  response.json({ messages: await listWhatsappMessages(parsed.data) });
+});
+app.post("/api/admin/crm/whatsapp/conversations/:remoteJid/read", requireAdminAuth, async (request,response)=>{
+  const parsed=whatsappRemoteJidSchema.safeParse(request.params.remoteJid);
+  if(!parsed.success){response.status(400).json({message:"Conversa WhatsApp inválida."});return;}
+  await markWhatsappConversationRead(parsed.data);
+  response.status(204).end();
+});
+app.post("/api/admin/crm/whatsapp/conversations/:remoteJid/messages", requireAdminAuth, async (request,response)=>{
+  const target=whatsappRemoteJidSchema.safeParse(request.params.remoteJid);
+  const parsed=whatsappChatMessageSchema.safeParse(request.body);
+  if(!target.success || !parsed.success){response.status(400).json({message:"Conversa ou mensagem inválida."});return;}
+  try {
+    const message=await sendWhatsappConversationMessage(target.data,parsed.data.message,request.adminUser?.username??"Admin");
+    response.json({ message });
+  } catch(error) {
+    response.status(502).json({message:error instanceof Error ? error.message : "Não foi possível enviar a mensagem."});
+  }
+});
 app.get("/api/admin/crm/email-templates", requireAdminAuth, async (_request,response)=>{response.json({templates:await listTemplates()});});
 app.post("/api/admin/crm/email-templates", requireAdminAuth, async (request,response)=>{const parsed=emailTemplateSchema.safeParse(request.body);if(!parsed.success){response.status(400).json({message:"Invalid template payload"});return;}response.status(201).json({id:await saveTemplate(parsed.data,request.adminUser?.username??"Admin")});});
 app.patch("/api/admin/crm/email-templates/:id", requireAdminAuth, async (request,response)=>{const parsed=emailTemplateSchema.safeParse(request.body);if(!parsed.success){response.status(400).json({message:"Invalid template payload"});return;}response.json({id:await saveTemplate(parsed.data,request.adminUser?.username??"Admin",String(request.params.id))});});
