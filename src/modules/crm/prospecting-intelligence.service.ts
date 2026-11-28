@@ -10,7 +10,78 @@ type GeminiInteraction = {
 };
 
 const GEMINI_MODEL = "gemini-3.8-flash";
+const GEMINI_FALLBACK_MODEL = "gemini-3.6-flash";
 const GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
+
+class GeminiRequestError extends Error {
+  constructor(message: string, readonly status = 0) {
+    super(message);
+    this.name = "GeminiRequestError";
+  }
+}
+
+function retryDelay(attempt: number) {
+  const base = Math.min(8000, 1000 * 2 ** attempt);
+  return base + Math.floor(Math.random() * Math.max(250, base / 2));
+}
+
+async function createGeminiInteraction(prompt: string, timeoutMs: number) {
+  const models = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL];
+  const failures: string[] = [];
+  for (const [modelIndex, model] of models.entries()) {
+    const retries = modelIndex === 0 ? 2 : 1;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      let response: Response;
+      try {
+        response = await fetch(GEMINI_INTERACTIONS_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY!, "Api-Revision": "2026-05-20" },
+          body: JSON.stringify({
+            model,
+            input: prompt,
+            generation_config: { thinking_level: "low", max_output_tokens: 4096 },
+          }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (error) {
+        const message = error instanceof Error && error.name === "TimeoutError"
+          ? "tempo limite da solicitação"
+          : "falha de rede ao consultar o serviço";
+        failures.push(`${model}: ${message}`);
+        if (!(error instanceof Error && error.name === "TimeoutError") && attempt < retries) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelay(attempt)));
+          continue;
+        }
+        break;
+      }
+
+      if (response.ok) {
+        try {
+          const interaction = await response.json() as GeminiInteraction;
+          return { interaction, model, fallbackUsed: modelIndex > 0, warning: modelIndex > 0 ? `Gemini ${GEMINI_MODEL} estava indisponível; a análise foi concluída com ${model}.` : "" };
+        } catch {
+          failures.push(`${model}: resposta JSON inválida`);
+          break;
+        }
+      }
+
+      const payload = await response.clone().json().catch(() => null) as { error?: { message?: string; status?: string } } | null;
+      const providerMessage = payload?.error?.message?.trim();
+      const failure = `${model} respondeu HTTP ${response.status}${payload?.error?.status ? ` (${payload.error.status})` : ""}${providerMessage ? `: ${providerMessage}` : ""}`;
+      failures.push(failure);
+      if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+        throw new GeminiRequestError(failure, response.status);
+      }
+      const transient = [408, 500, 502, 503, 504].includes(response.status);
+      if (transient && attempt < retries) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelay(attempt)));
+        continue;
+      }
+      break;
+    }
+  }
+  throw new GeminiRequestError(`Gemini não conseguiu concluir a análise após novas tentativas. ${failures.join(" · ")}`, failures.some((failure) => /HTTP 503/.test(failure)) ? 503 : 502);
+}
 
 type ProspectSearchInput = {
   segment: string;
@@ -112,28 +183,14 @@ export async function discoverProspects(input: ProspectSearchInput) {
     "Fontes Tavily:",
     JSON.stringify(sources.map(({ index, title, url, content }) => ({ index, title, url, content }))),
   ].join("\n");
-  let aiResponse: Response;
+  let geminiCall: Awaited<ReturnType<typeof createGeminiInteraction>>;
   try {
-    aiResponse = await fetch(GEMINI_INTERACTIONS_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY, "Api-Revision": "2026-05-20" },
-      body: JSON.stringify({ model: GEMINI_MODEL, input: prompt }),
-      signal: AbortSignal.timeout(60000),
-    });
-  } catch {
-    return unavailable("Gemini não respondeu; mostrando os resultados originais da busca Tavily.", fallbackResults);
+    geminiCall = await createGeminiInteraction(prompt, 60000);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "erro desconhecido no serviço Gemini";
+    return unavailable(`${detail} Os resultados originais da Tavily continuam disponíveis para conferência.`, fallbackResults);
   }
-  if (!aiResponse.ok) {
-    if (aiResponse.status === 401 || aiResponse.status === 403) return unavailable("Gemini indisponível; mostrando os resultados originais da busca Tavily.", fallbackResults);
-    if (aiResponse.status === 429) return unavailable("A cota do Gemini foi atingida; mostrando os resultados originais da busca Tavily.", fallbackResults);
-    return unavailable("O Gemini não conseguiu qualificar os resultados Tavily; mostrando os resultados originais.", fallbackResults);
-  }
-  let interaction: GeminiInteraction;
-  try {
-    interaction = await aiResponse.json() as GeminiInteraction;
-  } catch {
-    return unavailable("O Gemini retornou uma resposta inválida; mostrando os resultados originais da busca Tavily.", fallbackResults);
-  }
+  const { interaction, model, warning } = geminiCall;
   const output = (interaction.steps ?? [])
     .filter((step) => step.type === "model_output")
     .flatMap((step) => step.content ?? [])
@@ -171,13 +228,14 @@ export async function discoverProspects(input: ProspectSearchInput) {
       phone: safeEvidenceValue(candidate.phone, candidateSources.map((source) => source.content).join(" "), "phone"),
       email: safeEvidenceValue(candidate.email, candidateSources.map((source) => source.content).join(" "), "email"),
       score,
-      reason: typeof candidate.summary === "string" && candidate.summary.trim() ? candidate.summary.trim().slice(0, 500) : "Encontrada em pesquisa pública e revisada pelo Gemini.",
+      reason: typeof candidate.summary === "string" && candidate.summary.trim() ? candidate.summary.trim().slice(0, 500) : `Encontrada em pesquisa pública e revisada pelo ${model}.`,
       sourceUrl: bestSource.url,
       sourceTitle: bestSource.title,
+      qualificationModel: model,
     }];
   }).slice(0, input.limit);
   return opportunities.length
-    ? { opportunities, fallbackResults: [], note: "" }
+    ? { opportunities, fallbackResults: [], note: warning }
     : unavailable("A busca encontrou páginas, mas o Gemini não confirmou empresas com evidência suficiente. Veja os resultados para conferência manual.", fallbackResults);
 }
 
@@ -280,27 +338,8 @@ export async function qualifyProspect(input: QualificationInput) {
     JSON.stringify(sources.map(({ index, title, url, publishedDate, excerpt }) => ({ index, title, url, publishedDate, excerpt }))),
   ].join("\n");
 
-  const response = await fetch(GEMINI_INTERACTIONS_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": env.GEMINI_API_KEY,
-      "Api-Revision": "2026-05-20",
-    },
-    body: JSON.stringify({ model: GEMINI_MODEL, input: prompt }),
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!response.ok) {
-    if (response.status === 429) {
-      throw new Error("A cota ou o limite da API Gemini foi atingido. Tente novamente mais tarde.");
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw new Error("A chave Gemini foi recusada ou não tem acesso à API.");
-    }
-    throw new Error("O Gemini não conseguiu qualificar as fontes agora.");
-  }
-
-  const interaction = await response.json() as GeminiInteraction;
+  const geminiCall = await createGeminiInteraction(prompt, 60000);
+  const { interaction, model, fallbackUsed, warning } = geminiCall;
   const text = (interaction.steps ?? [])
     .filter((step) => step.type === "model_output")
     .flatMap((step) => step.content ?? [])
@@ -351,6 +390,8 @@ export async function qualifyProspect(input: QualificationInput) {
     decisionMakers,
     nextStep: typeof result?.nextStep === "string" ? result.nextStep.trim() : "Confirme o vínculo atual com a empresa antes do contato.",
     sources: sources.map(({ index, title, url, publishedDate }) => ({ index, title, url, publishedDate })),
-    model: GEMINI_MODEL,
+    model,
+    fallbackUsed,
+    warning,
   };
 }

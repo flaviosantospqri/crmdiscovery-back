@@ -111,7 +111,7 @@ async function searchOpenStreetMap(input: SearchInput) {
 export async function searchProspects(input: SearchInput) {
   const webSearch = await discoverProspects(input);
   if (webSearch.opportunities.length) {
-    return { opportunities: webSearch.opportunities, fallbackResults: [], note: "" };
+    return { opportunities: webSearch.opportunities, fallbackResults: [], note: webSearch.note };
   }
 
   let mapOpportunities: Awaited<ReturnType<typeof searchOpenStreetMap>> = [];
