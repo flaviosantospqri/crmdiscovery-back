@@ -18,6 +18,12 @@ type ProspectSearchInput = {
   state: string;
   limit: number;
 };
+type SearchSourcePreview = { id: string; title: string; url: string; excerpt: string };
+type DiscoveryOutcome = {
+  opportunities: Array<Record<string, unknown>>;
+  fallbackResults: SearchSourcePreview[];
+  note: string;
+};
 
 function normalizeText(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
@@ -45,32 +51,42 @@ function safeEvidenceValue(value: unknown, evidence: string, kind: "website" | "
 }
 
 export async function discoverProspects(input: ProspectSearchInput) {
-  if (!env.TAVILY_API_KEY) throw new Error("Configure TAVILY_API_KEY no ambiente do backend para buscar empresas na web.");
-  if (!env.GEMINI_API_KEY) throw new Error("Configure GEMINI_API_KEY no ambiente do backend para qualificar os resultados da busca.");
+  const unavailable = (note: string, fallbackResults: SearchSourcePreview[] = []): DiscoveryOutcome => ({ opportunities: [], fallbackResults, note });
+  if (!env.TAVILY_API_KEY) return unavailable("Busca Tavily não configurada no backend.");
 
   const query = `empresas ${input.segment} em ${input.city}, ${input.state}, Brasil; lista de empresas locais, sites oficiais, contatos públicos e diretórios empresariais`;
-  const searchResponse = await fetch("https://api.tavily.com/search", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${env.TAVILY_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      query,
-      search_depth: "basic",
-      topic: "general",
-      country: "brazil",
-      language: "pt",
-      max_results: 20,
-      include_answer: false,
-      include_raw_content: false,
-      include_published_date: true,
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!searchResponse.ok) {
-    if (searchResponse.status === 401 || searchResponse.status === 403) throw new Error("A chave Tavily foi recusada. Confira TAVILY_API_KEY no backend.");
-    if ([429, 432, 433, 434].includes(searchResponse.status)) throw new Error("A cota de busca Tavily foi atingida. Confira os créditos da conta.");
-    throw new Error("A busca Tavily falhou. Tente novamente em instantes.");
+  let searchResponse: Response;
+  try {
+    searchResponse = await fetch("https://api.tavily.com/search", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.TAVILY_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query,
+        search_depth: "basic",
+        topic: "general",
+        country: "brazil",
+        language: "pt",
+        max_results: 20,
+        include_answer: false,
+        include_raw_content: false,
+        include_published_date: true,
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+  } catch {
+    return unavailable("A busca Tavily não respondeu. Tentaremos a fonte municipal complementar.");
   }
-  const search = await searchResponse.json() as { results?: SearchResult[] };
+  if (!searchResponse.ok) {
+    if (searchResponse.status === 401 || searchResponse.status === 403) return unavailable("A chave Tavily foi recusada. Confira TAVILY_API_KEY no backend.");
+    if ([429, 432, 433, 434].includes(searchResponse.status)) return unavailable("A cota de busca Tavily foi atingida. Confira os créditos da conta.");
+    return unavailable("A busca Tavily falhou. Tentaremos a fonte municipal complementar.");
+  }
+  let search: { results?: SearchResult[] };
+  try {
+    search = await searchResponse.json() as { results?: SearchResult[] };
+  } catch {
+    return unavailable("A Tavily retornou uma resposta inválida. Tentaremos a fonte municipal complementar.");
+  }
   const sources = (search.results ?? [])
     .filter((item): item is SearchResult & { url: string } => Boolean(item.url && /^https?:\/\//i.test(item.url)))
     .slice(0, 20)
@@ -80,7 +96,9 @@ export async function discoverProspects(input: ProspectSearchInput) {
       url: item.url,
       content: (item.content || "").slice(0, 1800),
     }));
-  if (!sources.length) return [];
+  const fallbackResults = sources.map((source) => ({ id: `tavily-${source.index}`, title: source.title, url: source.url, excerpt: source.content }));
+  if (!sources.length) return unavailable("A Tavily não retornou páginas para esta busca.");
+  if (!env.GEMINI_API_KEY) return unavailable("Gemini indisponível; mostrando os resultados originais da busca Tavily.", fallbackResults);
 
   const prompt = [
     "Você pesquisa empresas para prospecção comercial B2B no Brasil.",
@@ -94,18 +112,28 @@ export async function discoverProspects(input: ProspectSearchInput) {
     "Fontes Tavily:",
     JSON.stringify(sources.map(({ index, title, url, content }) => ({ index, title, url, content }))),
   ].join("\n");
-  const aiResponse = await fetch(GEMINI_INTERACTIONS_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY, "Api-Revision": "2026-05-20" },
-    body: JSON.stringify({ model: GEMINI_MODEL, input: prompt }),
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!aiResponse.ok) {
-    if (aiResponse.status === 401 || aiResponse.status === 403) throw new Error("A chave Gemini foi recusada. Confira GEMINI_API_KEY no backend; o Gemini Pro não configura a chave da API automaticamente.");
-    if (aiResponse.status === 429) throw new Error("A cota da API Gemini foi atingida. Confira o projeto e o limite da chave.");
-    throw new Error("O Gemini não conseguiu qualificar os resultados Tavily.");
+  let aiResponse: Response;
+  try {
+    aiResponse = await fetch(GEMINI_INTERACTIONS_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY, "Api-Revision": "2026-05-20" },
+      body: JSON.stringify({ model: GEMINI_MODEL, input: prompt }),
+      signal: AbortSignal.timeout(60000),
+    });
+  } catch {
+    return unavailable("Gemini não respondeu; mostrando os resultados originais da busca Tavily.", fallbackResults);
   }
-  const interaction = await aiResponse.json() as GeminiInteraction;
+  if (!aiResponse.ok) {
+    if (aiResponse.status === 401 || aiResponse.status === 403) return unavailable("Gemini indisponível; mostrando os resultados originais da busca Tavily.", fallbackResults);
+    if (aiResponse.status === 429) return unavailable("A cota do Gemini foi atingida; mostrando os resultados originais da busca Tavily.", fallbackResults);
+    return unavailable("O Gemini não conseguiu qualificar os resultados Tavily; mostrando os resultados originais.", fallbackResults);
+  }
+  let interaction: GeminiInteraction;
+  try {
+    interaction = await aiResponse.json() as GeminiInteraction;
+  } catch {
+    return unavailable("O Gemini retornou uma resposta inválida; mostrando os resultados originais da busca Tavily.", fallbackResults);
+  }
   const output = (interaction.steps ?? [])
     .filter((step) => step.type === "model_output")
     .flatMap((step) => step.content ?? [])
@@ -114,10 +142,10 @@ export async function discoverProspects(input: ProspectSearchInput) {
     .join("\n").trim() || interaction.output_text?.trim() || "";
   const parsed = parseJsonObject(output);
   const sourceByIndex = new Map(sources.map((source) => [source.index, source]));
-  if (!Array.isArray(parsed?.opportunities)) return [];
+  if (!Array.isArray(parsed?.opportunities)) return unavailable("O Gemini não retornou uma lista estruturada; mostrando os resultados originais da Tavily.", fallbackResults);
 
   const seen = new Set<string>();
-  return parsed.opportunities.flatMap((value, index) => {
+  const opportunities = parsed.opportunities.flatMap((value, index) => {
     if (!value || typeof value !== "object") return [];
     const candidate = value as Record<string, unknown>;
     const companyName = typeof candidate.companyName === "string" ? candidate.companyName.trim().slice(0, 200) : "";
@@ -148,6 +176,9 @@ export async function discoverProspects(input: ProspectSearchInput) {
       sourceTitle: bestSource.title,
     }];
   }).slice(0, input.limit);
+  return opportunities.length
+    ? { opportunities, fallbackResults: [], note: "" }
+    : unavailable("A busca encontrou páginas, mas o Gemini não confirmou empresas com evidência suficiente. Veja os resultados para conferência manual.", fallbackResults);
 }
 
 function parseJsonObject(value: string) {

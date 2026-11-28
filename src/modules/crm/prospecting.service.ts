@@ -77,12 +77,7 @@ function boundsFromCoordinates(value: unknown, bounds = [Infinity, Infinity, -In
   return bounds;
 }
 
-export async function searchProspects(input: SearchInput) {
-  const webOpportunities = await discoverProspects(input);
-  if (webOpportunities.length) return webOpportunities;
-
-  // OpenStreetMap remains a last-resort source when search snippets cannot be
-  // qualified into company records. It is intentionally not the primary search.
+async function searchOpenStreetMap(input: SearchInput) {
   const geometryResponse = await fetch(`https://servicodados.ibge.gov.br/api/v3/malhas/municipios/${escapeOverpass(input.ibgeCode)}?formato=application/vnd.geo+json`, { signal: AbortSignal.timeout(10000) });
   if (!geometryResponse.ok) throw new Error("Não foi possível localizar o município informado.");
   const geometry = await geometryResponse.json() as { features?: Array<{ geometry?: { coordinates?: unknown } }> };
@@ -113,6 +108,25 @@ export async function searchProspects(input: SearchInput) {
   }).sort((a, b) => b.score - a.score).slice(0, input.limit);
 }
 
+export async function searchProspects(input: SearchInput) {
+  const webSearch = await discoverProspects(input);
+  if (webSearch.opportunities.length) {
+    return { opportunities: webSearch.opportunities, fallbackResults: [], note: "" };
+  }
+
+  let mapOpportunities: Awaited<ReturnType<typeof searchOpenStreetMap>> = [];
+  let mapError = "";
+  try {
+    mapOpportunities = await searchOpenStreetMap(input);
+  } catch (error) {
+    mapError = error instanceof Error ? error.message : "A fonte municipal está indisponível.";
+  }
+
+  const note = mapOpportunities.length
+    ? webSearch.note
+    : [webSearch.note, mapError].filter(Boolean).join(" ");
+  return { opportunities: mapOpportunities, fallbackResults: webSearch.fallbackResults, note };
+}
 export async function enrichProspectWebsite(website: string) {
   const target = new URL(website);
   const hostname = target.hostname.toLowerCase();
