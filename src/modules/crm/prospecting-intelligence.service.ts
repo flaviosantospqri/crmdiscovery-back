@@ -1,9 +1,10 @@
 import { env } from "../../config/env.js";
 import type { z } from "zod";
-import type { prospectingQualificationSchema } from "./crm.schema.js";
+import type { prospectingQualificationSchema, whatsappPresentationSchema } from "./crm.schema.js";
 import { getPublicCompanyByCnpj, type PublicCompanyRecord } from "./public-company-registry.service.js";
 
 type QualificationInput = z.infer<typeof prospectingQualificationSchema>;
+type PresentationInput = z.infer<typeof whatsappPresentationSchema>;
 type GeminiInteraction = {
   output_text?: string;
   steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
@@ -264,4 +265,32 @@ export async function qualifyProspect(input: QualificationInput) {
     warning: gemini.warning,
     aiAvailable: true,
   };
+}
+
+export async function generateWhatsappPresentation(input: PresentationInput) {
+  const prompt = [
+    "Escreva uma única mensagem inicial de WhatsApp em português brasileiro, curta, natural e personalizada para prospecção B2B da Fllatech.",
+    "A Fllatech desenvolve sistemas sob medida e automações de processos, incluindo CRM, integrações e digitalização de fluxos operacionais.",
+    "Relacione uma dor operacional comum ao segmento informado e conecte com uma possibilidade de solução da Fllatech. Trate a dor como hipótese/pergunta, nunca afirme que esta empresa vive esse problema sem evidência.",
+    "Use o primeiro nome do contato se disponível, sem inventar nome, cargo, projetos, fatos ou resultados. Não diga que pesquisou a empresa.",
+    "Faça uma apresentação humana, sem exagero, sem linguagem robótica, sem emojis e sem listas. Use no máximo 650 caracteres.",
+    "Finalize convidando para uma conversa breve no próximo dia útil ou em outro dia desta semana. Pergunte qual dia e horário são melhores e peça o e-mail para enviar um convite. Não invente data ou horário específico.",
+    "Exemplos de dores apenas para orientar a hipótese: SST pode lidar com preparação/controle de documentos como PCMSO e PGR; resíduos sólidos pode ter emissão de documentos, rastreabilidade e processos manuais. Para outros nichos, infira uma dor operacional plausível sem apresentá-la como fato.",
+    "Retorne somente o texto final da mensagem, sem aspas, título ou explicação.",
+    `Contexto comercial: ${JSON.stringify({
+      company: input.companyName,
+      contact: input.fullName,
+      role: input.jobTitle,
+      segment: input.segment || "não informado",
+      city: input.city,
+      state: input.state,
+      publicEmail: input.email,
+      evidence: input.context,
+    })}`,
+  ].join("\n");
+
+  const result = await createGeminiInteraction(prompt, false);
+  const message = responseText(result.interaction).replace(/^```(?:text)?\s*|\s*```$/g, "").replace(/^['"]|['"]$/g, "").trim();
+  if (!message) throw new GeminiRequestError("Gemini não retornou uma mensagem de apresentação.", 502, result.model);
+  return { message, model: result.model, fallbackUsed: result.fallbackUsed, warning: result.warning };
 }

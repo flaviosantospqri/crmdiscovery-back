@@ -43,10 +43,11 @@ import {
   prospectingResultAddedSchema,
   whatsappMessageSchema,
   whatsappChatMessageSchema,
+  whatsappPresentationSchema,
   whatsappRemoteJidSchema,
 } from "./modules/crm/crm.schema.js";
 import { enrichProspectWebsite, searchProspects } from "./modules/crm/prospecting.service.js";
-import { qualifyProspect } from "./modules/crm/prospecting-intelligence.service.js";
+import { generateWhatsappPresentation, qualifyProspect } from "./modules/crm/prospecting-intelligence.service.js";
 import {
   listProspectingCollections,
   listProspectingResults,
@@ -370,6 +371,15 @@ app.post("/api/admin/prospecting/qualify", requireAdminAuth, async (request, res
   }
 });
 app.post("/api/admin/crm/leads/:leadId/whatsapp", requireAdminAuth, async (request, response) => { const parsed=whatsappMessageSchema.safeParse(request.body); if(!parsed.success){response.status(400).json({message:"Invalid WhatsApp payload"});return;} const result=await sendLeadWhatsapp(String(request.params.leadId),parsed.data.message,request.adminUser?.username??"Admin"); if(!result){response.status(404).json({message:"Lead not found"});return;} response.status(result.status === "failed" ? 502 : 200).json({result}); });
+app.post("/api/admin/crm/whatsapp/presentation", requireAdminAuth, async (request,response)=>{
+  const parsed=whatsappPresentationSchema.safeParse(request.body);
+  if(!parsed.success){response.status(400).json({message:"Informe os dados da empresa e do contato."});return;}
+  try { response.json(await generateWhatsappPresentation(parsed.data)); }
+  catch(error) {
+    const message=error instanceof Error?error.message:"Não foi possível gerar a apresentação com Gemini.";
+    response.status(message.includes("GEMINI_API_KEY não está configurada")?503:502).json({message});
+  }
+});
 app.get("/api/admin/crm/whatsapp/conversations", requireAdminAuth, async (_request,response)=>{
   try {
     response.json({ conversations: await listWhatsappConversations() });
