@@ -40,12 +40,21 @@ import {
   prospectingSearchSchema,
   prospectingEnrichSchema,
   prospectingQualificationSchema,
+  prospectingResultAddedSchema,
   whatsappMessageSchema,
   whatsappChatMessageSchema,
   whatsappRemoteJidSchema,
 } from "./modules/crm/crm.schema.js";
 import { enrichProspectWebsite, searchProspects } from "./modules/crm/prospecting.service.js";
 import { qualifyProspect } from "./modules/crm/prospecting-intelligence.service.js";
+import {
+  listProspectingCollections,
+  listProspectingResults,
+  markProspectingResultAdded,
+  normalizeProspectingSegment,
+  saveProspectingQualification,
+  storeProspectingResults,
+} from "./modules/crm/prospecting-storage.service.js";
 import {
   archiveCrmLead,
   createInteraction,
@@ -318,12 +327,43 @@ app.post("/api/admin/crm/leads/:leadId/restore", requireAdminAuth, async (reques
 app.delete("/api/admin/crm/leads/:leadId", requireAdminAuth, async (request, response) => { const deleted = await deleteCrmLead(String(request.params.leadId)); if (!deleted) { response.status(404).json({ message: "Lead not found" }); return; } response.status(204).end(); });
 app.post("/api/admin/crm/leads/:leadId/interactions", requireAdminAuth, async (request, response) => { const parsed=interactionSchema.safeParse(request.body); if(!parsed.success){response.status(400).json({message:"Invalid interaction payload"});return;} const lead=await createInteraction(String(request.params.leadId),parsed.data,request.adminUser?.username??"Admin"); if(!lead){response.status(404).json({message:"Lead not found"});return;} response.json({lead}); });
 app.post("/api/admin/crm/leads", requireAdminAuth, async (request, response) => { const parsed=manualLeadSchema.safeParse(request.body); if(!parsed.success){response.status(400).json({message:"Invalid manual lead payload",issues:parsed.error.flatten()});return;} const lead=await createManualCrmLead(parsed.data,request.adminUser?.username??"Admin"); response.status(201).json({lead}); });
-app.post("/api/admin/prospecting/search", requireAdminAuth, async (request, response) => { const parsed = prospectingSearchSchema.safeParse(request.body); if (!parsed.success) { response.status(400).json({ message: "Invalid prospecting search", issues: parsed.error.flatten() }); return; } try { response.json(await searchProspects(parsed.data)); } catch (error) { response.status(502).json({ message: error instanceof Error ? error.message : "Não foi possível consultar a fonte aberta." }); } });
+app.get("/api/admin/prospecting/collections", requireAdminAuth, async (_request,response)=>{
+  try { response.json({ collections: await listProspectingCollections() }); }
+  catch(error) { console.error("Failed to list prospecting collections",error); response.status(500).json({message:"Não foi possível carregar os nichos salvos."}); }
+});
+app.get("/api/admin/prospecting/results", requireAdminAuth, async (request,response)=>{
+  const segment=typeof request.query.segmentKey==="string"?request.query.segmentKey:"";
+  if(!segment){response.status(400).json({message:"Informe o nicho da prospecção."});return;}
+  try { response.json({ opportunities: await listProspectingResults(segment) }); }
+  catch(error) { console.error("Failed to list prospecting results",error); response.status(500).json({message:"Não foi possível carregar esta lista de prospecção."}); }
+});
+app.post("/api/admin/prospecting/search", requireAdminAuth, async (request, response) => {
+  const parsed = prospectingSearchSchema.safeParse(request.body);
+  if (!parsed.success) { response.status(400).json({ message: "Invalid prospecting search", issues: parsed.error.flatten() }); return; }
+  try {
+    const result=await searchProspects(parsed.data);
+    await storeProspectingResults(parsed.data.segment,result.opportunities);
+    const opportunities=await listProspectingResults(normalizeProspectingSegment(parsed.data.segment));
+    response.json({...result,opportunities,segmentKey:normalizeProspectingSegment(parsed.data.segment)});
+  } catch (error) { response.status(502).json({ message: error instanceof Error ? error.message : "Não foi possível consultar a fonte aberta." }); }
+});
+app.post("/api/admin/prospecting/results/:resultId/added", requireAdminAuth, async (request,response)=>{
+  const resultId=z.string().uuid().safeParse(request.params.resultId);
+  const parsed=prospectingResultAddedSchema.safeParse(request.body);
+  if(!resultId.success||!parsed.success){response.status(400).json({message:"Dados de inclusão da prospecção inválidos."});return;}
+  const updated=await markProspectingResultAdded(resultId.data,parsed.data.leadId,parsed.data.destination);
+  if(!updated){response.status(404).json({message:"Resultado de prospecção não encontrado."});return;}
+  response.status(204).end();
+});
 app.post("/api/admin/prospecting/enrich", requireAdminAuth, async (request, response) => { const parsed = prospectingEnrichSchema.safeParse(request.body); if (!parsed.success) { response.status(400).json({ message: "Informe uma URL válida." }); return; } try { response.json({ enrichment: await enrichProspectWebsite(parsed.data.website) }); } catch (error) { response.status(400).json({ message: error instanceof Error ? error.message : "Não foi possível consultar este site." }); } });
 app.post("/api/admin/prospecting/qualify", requireAdminAuth, async (request, response) => {
   const parsed = prospectingQualificationSchema.safeParse(request.body);
   if (!parsed.success) { response.status(400).json({ message: "Dados da empresa inválidos para a pesquisa." }); return; }
-  try { response.json({ qualification: await qualifyProspect(parsed.data) }); }
+  try {
+    const qualification=await qualifyProspect(parsed.data);
+    if(parsed.data.prospectResultId) await saveProspectingQualification(parsed.data.prospectResultId,parsed.data.segment,qualification);
+    response.json({ qualification });
+  }
   catch (error) {
     const message = error instanceof Error ? error.message : "Não foi possível pesquisar esta empresa com o Gemini.";
     response.status(message.startsWith("GEMINI_API_KEY") ? 503 : 502).json({ message });

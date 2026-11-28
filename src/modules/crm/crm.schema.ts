@@ -62,6 +62,7 @@ export const prospectingSearchSchema = z.object({
 });
 export const prospectingEnrichSchema = z.object({ website: z.string().url().max(2048) });
 export const prospectingQualificationSchema = z.object({
+  prospectResultId: z.string().uuid().optional(),
   companyName: z.string().trim().min(2).max(200),
   segment: z.string().trim().min(2).max(120),
   city: z.string().trim().min(2).max(120),
@@ -78,4 +79,8 @@ export const prospectingQualificationSchema = z.object({
   sourceTitle: z.string().trim().max(300).optional().default(""),
   sourceUrl: z.string().url().max(2048).optional().or(z.literal("")),
   sourceExcerpt: z.string().trim().max(10000).optional().default(""),
+});
+export const prospectingResultAddedSchema = z.object({
+  leadId: z.string().uuid(),
+  destination: z.enum(["leads", "pipeline", "companies"]),
 });
