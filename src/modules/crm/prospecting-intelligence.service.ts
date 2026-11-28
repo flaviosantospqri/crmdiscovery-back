@@ -206,6 +206,8 @@ export async function qualifyProspect(input: QualificationInput) {
     `Empresa "${input.companyName}"`,
     `${input.city}${input.state ? ` ${input.state}` : ""}, Brasil`,
     input.segment,
+    input.sourceTitle,
+    input.sourceUrl,
     "identifique possíveis decisores públicos como sócio, fundador, proprietário, diretor, CEO, gerente comercial ou responsável por tecnologia",
   ].join(" ");
 
@@ -264,14 +266,16 @@ export async function qualifyProspect(input: QualificationInput) {
     "Não invente nomes, cargos, associações com a empresa, telefones, e-mails, CNPJ ou fatos. Não trate uma pessoa homônima como vinculada à empresa sem evidência explícita.",
     "Separe decisor societário (sócio/fundador) de decisor operacional (por exemplo, diretor ou responsável por tecnologia/comercial). Um cargo de sócio não prova que a pessoa decide sobre a compra do serviço.",
     "A busca não confirma que um telefone atual da empresa pertence a qualquer pessoa. Não atribua números ou e-mails a candidatos.",
+    "Extraia também dados públicos da empresa: website, telefone e e-mail. Só retorne valores que apareçam literalmente nas fontes. Em company.sourceIndexes, indique as fontes que sustentam os dados da empresa. Não invente valores nem atribua canais à pessoa decisora.",
     "Se não houver evidência suficiente, retorne decisionMakers como lista vazia. Indique como confirmação humana o vínculo atual com a empresa e o canal correto.",
-    "Retorne apenas JSON válido, sem Markdown, neste formato: {\"fitScore\": number de 0 a 100, \"summary\": string curta, \"decisionMakers\": [{\"name\": string, \"title\": string, \"type\": \"societario\"|\"operacional\"|\"incerto\", \"evidence\": string curta, \"confidence\": \"alta\"|\"media\"|\"baixa\", \"sourceIndexes\": [número]}], \"nextStep\": string}.",
+    "Retorne apenas JSON válido, sem Markdown, neste formato: {\"fitScore\": number de 0 a 100, \"summary\": string curta, \"company\": {\"website\": string, \"phone\": string, \"email\": string, \"sourceIndexes\": [número]}, \"decisionMakers\": [{\"name\": string, \"title\": string, \"type\": \"societario\"|\"operacional\"|\"incerto\", \"evidence\": string curta, \"confidence\": \"alta\"|\"media\"|\"baixa\", \"sourceIndexes\": [número]}], \"nextStep\": string}.",
     "Em sourceIndexes use somente o número da fonte fornecida (1-based) que sustenta a afirmação da pessoa. Não inclua candidato sem fonte correspondente.",
     `Empresa pesquisada: ${input.companyName}`,
     `Nicho: ${input.segment}`,
     `Localidade: ${input.city}${input.state ? `/${input.state}` : ""}`,
     `Site já encontrado pela busca pública: ${input.website || "não informado"}`,
     `Telefone público da empresa (não associado a uma pessoa): ${input.phone || "não informado"}`,
+    `Página inicial do resultado selecionado: ${JSON.stringify({ title: input.sourceTitle || "", url: input.sourceUrl || "", excerpt: input.sourceExcerpt || "" })}`,
     "Fontes retornadas pela busca web:",
     JSON.stringify(sources.map(({ index, title, url, publishedDate, excerpt }) => ({ index, title, url, publishedDate, excerpt }))),
   ].join("\n");
@@ -325,11 +329,25 @@ export async function qualifyProspect(input: QualificationInput) {
     })
     : [];
 
+  const companyValue = result?.company && typeof result.company === "object" ? result.company as Record<string, unknown> : {};
+  const companySourceIndexes = Array.isArray(companyValue.sourceIndexes)
+    ? [...new Set(companyValue.sourceIndexes.filter((index): index is number => typeof index === "number" && sourceByIndex.has(index)))]
+    : [];
+  const companySources = companySourceIndexes.map((index) => sourceByIndex.get(index)!);
+  const companyEvidence = companySources.map((source) => `${source.url} ${source.excerpt}`).join(" ");
+  const company = {
+    website: safeEvidenceValue(companyValue.website, companyEvidence, "website"),
+    phone: safeEvidenceValue(companyValue.phone, companyEvidence, "phone"),
+    email: safeEvidenceValue(companyValue.email, companyEvidence, "email"),
+    sources: companySources.map(({ index, title, url }) => ({ index, title, url })),
+  };
+
   return {
     fitScore: typeof result?.fitScore === "number" ? Math.max(0, Math.min(100, Math.round(result.fitScore))) : null,
     summary: typeof result?.summary === "string" && result.summary.trim()
       ? result.summary.trim()
       : text || "O Gemini não retornou uma análise textual.",
+    company,
     decisionMakers,
     nextStep: typeof result?.nextStep === "string" ? result.nextStep.trim() : "Confirme o vínculo atual com a empresa antes do contato.",
     sources: sources.map(({ index, title, url, publishedDate }) => ({ index, title, url, publishedDate })),

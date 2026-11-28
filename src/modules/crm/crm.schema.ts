@@ -33,6 +33,7 @@ export const campaignSchema = z.object({ leadIds: z.array(z.string().uuid()).min
 export const manualLeadSchema = z.object({
   fullName: z.string().trim().min(1).max(160),
   companyName: z.string().trim().min(1).max(200),
+  qualificationStatus: z.enum(qualificationStatuses).optional().default("new"),
   email: z.string().trim().email().max(320).or(z.literal("")).optional().default(""),
   phone: z.string().trim().max(40).optional().default(""),
   jobTitle: z.string().trim().max(160).optional().default(""),
@@ -62,4 +63,7 @@ export const prospectingQualificationSchema = z.object({
   state: z.string().trim().max(40).default(""),
   website: z.string().url().max(2048).optional().or(z.literal("")),
   phone: z.string().trim().max(40).optional().default(""),
+  sourceTitle: z.string().trim().max(300).optional().default(""),
+  sourceUrl: z.string().url().max(2048).optional().or(z.literal("")),
+  sourceExcerpt: z.string().trim().max(1800).optional().default(""),
 });
