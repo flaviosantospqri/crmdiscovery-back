@@ -269,12 +269,13 @@ export async function qualifyProspect(input: QualificationInput) {
 
 export async function generateWhatsappPresentation(input: PresentationInput) {
   const prompt = [
-    "Escreva uma única mensagem inicial de WhatsApp em português brasileiro, curta, natural e personalizada para prospecção B2B da Fllatech.",
+    "Escreva uma única mensagem inicial de WhatsApp em português brasileiro para prospecção B2B da Fllatech. Seja direta, específica e curta (ideal 250–400 caracteres; limite absoluto 500).",
+    "REGRA INEGOCIÁVEL: comece imediatamente pela dor operacional do segmento, de preferência com uma pergunta concreta que chame atenção. Nunca comece com saudação ou conversa fiada. Não use 'Oi', 'Olá', 'Tudo bem?', 'Como vai?', 'Bom dia', 'Boa tarde', 'Sou [nome]' nem apresentação genérica. A primeira linha deve falar do problema, não cumprimentar o contato.",
     "A Fllatech desenvolve sistemas sob medida e automações de processos, incluindo CRM, integrações e digitalização de fluxos operacionais.",
-    "Relacione uma dor operacional comum ao segmento informado e conecte com uma possibilidade de solução da Fllatech. Trate a dor como hipótese/pergunta, nunca afirme que esta empresa vive esse problema sem evidência.",
-    "Use o primeiro nome do contato se disponível, sem inventar nome, cargo, projetos, fatos ou resultados. Não diga que pesquisou a empresa.",
-    "Faça uma apresentação humana, sem exagero, sem linguagem robótica, sem emojis e sem listas. Use no máximo 650 caracteres.",
-    "Finalize convidando para uma conversa breve no próximo dia útil ou em outro dia desta semana. Pergunte qual dia e horário são melhores e peça o e-mail para enviar um convite. Não invente data ou horário específico.",
+    "Abra com uma dor frequente e concreta do segmento e conecte-a logo em seguida a uma solução possível da Fllatech. Transforme a dor em pergunta para a empresa confirmar; não afirme que ela enfrenta o problema sem evidência. Evite frases vagas como 'tenho conversado com empresas', 'quer conhecer nossas soluções?' ou 'posso ajudar?'.",
+    "Não invente nome, cargo, projetos, fatos ou resultados. Não diga que pesquisou a empresa. Use o nome da pessoa só se couber naturalmente depois da pergunta sobre a dor.",
+    "Sem exagero, linguagem robótica, emojis, listas ou parágrafos longos. Uma abordagem curta, comercial e centrada no motivo para responder.",
+    "Feche com um convite objetivo para uma conversa breve amanhã ou em outro dia útil desta semana; pergunte qual dia e horário funcionam e peça o e-mail para enviar o convite. Não invente data ou horário específico.",
     "Exemplos de dores apenas para orientar a hipótese: SST pode lidar com preparação/controle de documentos como PCMSO e PGR; resíduos sólidos pode ter emissão de documentos, rastreabilidade e processos manuais. Para outros nichos, infira uma dor operacional plausível sem apresentá-la como fato.",
     "Retorne somente o texto final da mensagem, sem aspas, título ou explicação.",
     `Contexto comercial: ${JSON.stringify({
@@ -290,7 +291,13 @@ export async function generateWhatsappPresentation(input: PresentationInput) {
   ].join("\n");
 
   const result = await createGeminiInteraction(prompt, false);
-  const message = responseText(result.interaction).replace(/^```(?:text)?\s*|\s*```$/g, "").replace(/^['"]|['"]$/g, "").trim();
+  const message = responseText(result.interaction)
+    .replace(/^```(?:text)?\s*|\s*```$/g, "")
+    .replace(/^['"]|['"]$/g, "")
+    .replace(/^(?:oi|ol[aá])\b[,!\s.-]*/i, "")
+    .replace(/^[^,!?.]{1,40}[,!?.]\s*(?=(?:tudo\s+bem|como\s+vai)\b)/i, "")
+    .replace(/^(?:tudo\s+bem|como\s+vai)\??[,!.\s]*/i, "")
+    .trim();
   if (!message) throw new GeminiRequestError("Gemini não retornou uma mensagem de apresentação.", 502, result.model);
   return { message, model: result.model, fallbackUsed: result.fallbackUsed, warning: result.warning };
 }
