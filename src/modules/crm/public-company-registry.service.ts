@@ -189,6 +189,7 @@ export function toRegistryProspect(record: PublicCompanyRecord, segment: string)
     cnae: record.cnae,
     cnaeDescription: record.cnaeDescription,
     status: record.status,
+    openedAt: record.openedAt,
     companySize: record.size,
     capital: record.capital,
     address: record.address,
