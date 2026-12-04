@@ -2,10 +2,12 @@ import type { WAMessage, WAMessageKey, WAMessageUpdate } from "@whiskeysockets/b
 import { randomUUID } from "node:crypto";
 import { pool } from "../../db/pool.js";
 import {
-  markWhatsappMessagesRead,
-  sendWhatsappChatMessage,
   whatsappChatEvents,
 } from "../../integrations/whatsapp.js";
+import {
+  markConfiguredWhatsappMessagesRead,
+  sendConfiguredWhatsappChatMessage,
+} from "../../integrations/whatsapp-cloud-api.js";
 
 type ChatStatus = "sending" | "sent" | "delivered" | "read" | "failed" | "received";
 type ChatRow = Record<string, unknown>;
@@ -193,7 +195,7 @@ export async function markWhatsappConversationRead(remoteJid: string) {
     [remoteJid],
   );
   const keys: WAMessageKey[] = result.rows.flatMap((row) => row.provider_message_id && !row.provider_message_id.startsWith("legacy:") ? [{ remoteJid, id: row.provider_message_id, fromMe: false }] : []);
-  await markWhatsappMessagesRead(keys);
+  await markConfiguredWhatsappMessagesRead(keys);
 }
 
 export async function sendWhatsappConversationMessage(remoteJid: string, content: string, ownerName: string) {
@@ -208,10 +210,10 @@ export async function sendWhatsappConversationMessage(remoteJid: string, content
      RETURNING id,remote_jid,content,direction,status,error_message,owner_name,message_at`,
     [id, remoteJid, leadId, content, ownerName],
   );
-  const result = await sendWhatsappChatMessage(remoteJid, content);
+  const result = await sendConfiguredWhatsappChatMessage(remoteJid, content);
   const sent = result.status === "sent";
-  const responseBody = result.status === "sent" ? result.responseBody as { key?: { id?: string }; messageTimestamp?: unknown } : null;
-  const providerMessageId = responseBody?.key?.id ?? null;
+  const responseBody = result.status === "sent" ? result.responseBody as { key?: { id?: string }; messages?: Array<{ id?: string }>; messageTimestamp?: unknown } : null;
+  const providerMessageId = responseBody?.key?.id ?? responseBody?.messages?.[0]?.id ?? null;
   const messageAt = responseBody?.messageTimestamp ? timestamp(responseBody.messageTimestamp) : new Date();
   const errorMessage = result.status === "failed" ? result.errorMessage : result.status === "skipped" ? result.reason : null;
   const updated = await pool.query(

@@ -5,8 +5,9 @@ import path from "node:path";
 import { z } from "zod";
 import { env } from "./config/env.js";
 import { getEmailStatus } from "./integrations/email.js";
+import { getConfiguredWhatsappStatus } from "./integrations/whatsapp-cloud-api.js";
 import { whatsappMetaWebhookRouter } from "./integrations/whatsapp-meta-webhook.js";
-import { getWhatsappQrCodeDataUrl, getWhatsappStatus } from "./integrations/whatsapp.js";
+import { getWhatsappQrCodeDataUrl } from "./integrations/whatsapp.js";
 import {
   adminLeadQuerySchema,
   adminLeadStatusSchema,
@@ -130,7 +131,7 @@ app.get("/health", (_request, response) => {
       configured: isAdminConfigured(),
     },
     email: getEmailStatus(),
-    whatsapp: getWhatsappStatus(),
+    whatsapp: getConfiguredWhatsappStatus(),
   });
 });
 
@@ -203,7 +204,7 @@ app.get("/api/admin/session", requireAdminAuth, (request, response) => {
   response.status(200).json({
     user: request.adminUser,
     email: getEmailStatus(),
-    whatsapp: getWhatsappStatus(),
+    whatsapp: getConfiguredWhatsappStatus(),
   });
 });
 
@@ -213,7 +214,7 @@ app.get("/api/admin/whatsapp/qr", requireAdminAuth, (_request, response) => {
   response.status(200).json({
     qrCodeDataUrl,
     email: getEmailStatus(),
-    whatsapp: getWhatsappStatus(),
+    whatsapp: getConfiguredWhatsappStatus(),
   });
 });
 

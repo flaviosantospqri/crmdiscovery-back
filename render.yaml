@@ -32,6 +32,8 @@ services:
         value: "168"
       - key: WHATSAPP_NOTIFICATIONS_ENABLED
         sync: false
+      - key: WHATSAPP_PROVIDER
+        sync: false
       - key: WHATSAPP_BAILEYS_GROUP_JID
         sync: false
       - key: WHATSAPP_BAILEYS_GROUP_SUBJECT
@@ -42,6 +44,12 @@ services:
         sync: false
       - key: META_APP_SECRET
         sync: false
+      - key: META_ACCESS_TOKEN
+        sync: false
+      - key: META_PHONE_NUMBER_ID
+        sync: false
+      - key: META_GRAPH_API_VERSION
+        value: v27.0
       - key: EMAIL_NOTIFICATIONS_ENABLED
         sync: false
       - key: EMAIL_FROM

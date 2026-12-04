@@ -1,6 +1,6 @@
 import { pool } from "../../db/pool.js";
 import { sendCommercialEmail } from "../../integrations/email.js";
-import { sendWhatsappMessage } from "../../integrations/whatsapp.js";
+import { sendConfiguredWhatsappMessage } from "../../integrations/whatsapp-cloud-api.js";
 import type { z } from "zod";
 import type { campaignSchema, crmLeadPatchSchema, emailTemplateSchema, interactionSchema, manualLeadSchema } from "./crm.schema.js";
 
@@ -36,7 +36,7 @@ export async function createManualCrmLead(input: z.infer<typeof manualLeadSchema
   }
   return getCrmLead(result.rows[0].id);
 }
-export async function sendLeadWhatsapp(id: string, message: string, owner: string) { const lead = await getCrmLead(id); if (!lead) return null; const result = await sendWhatsappMessage(String(lead.phone || lead.telephone), message); await addInteraction(id, owner, "whatsapp_sent", result.status === "sent" ? "WhatsApp enviado" : "Tentativa de WhatsApp", message); return result; }
+export async function sendLeadWhatsapp(id: string, message: string, owner: string) { const lead = await getCrmLead(id); if (!lead) return null; const result = await sendConfiguredWhatsappMessage(String(lead.phone || lead.telephone), message); await addInteraction(id, owner, "whatsapp_sent", result.status === "sent" ? "WhatsApp enviado" : "Tentativa de WhatsApp", message); return result; }
 export async function listTemplates() { const { rows } = await pool.query(`SELECT id,name,subject,category,content_html,created_by,created_at,updated_at FROM email_templates ORDER BY updated_at DESC`); return rows.map(r => ({ id:r.id,name:r.name,subject:r.subject,category:r.category,contentHtml:r.content_html,createdBy:r.created_by,createdAt:r.created_at.toISOString(),updatedAt:r.updated_at.toISOString() })); }
 export async function saveTemplate(input: z.infer<typeof emailTemplateSchema>, owner: string, id?: string) { const q = id ? `UPDATE email_templates SET name=$1,subject=$2,category=$3,content_html=$4,updated_at=NOW() WHERE id=$5 RETURNING id` : `INSERT INTO email_templates(name,subject,category,content_html,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id`; const values = id ? [input.name,input.subject,input.category,input.contentHtml,id] : [input.name,input.subject,input.category,input.contentHtml,owner]; const result = await pool.query(q, values); return result.rows[0]?.id ?? null; }
 export async function deleteTemplate(id: string) { return pool.query(`DELETE FROM email_templates WHERE id=$1`, [id]); }

@@ -5,7 +5,7 @@ import { app } from "./app.js";
 
 async function bootstrap() {
   await runMigrations();
-  initializeWhatsappProvider();
+  if (env.WHATSAPP_PROVIDER === "baileys") initializeWhatsappProvider();
 
   app.listen(env.PORT, () => {
     console.log(`discovery-service-backend listening on port ${env.PORT}`);
