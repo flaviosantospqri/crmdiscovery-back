@@ -32,6 +32,8 @@ const envSchema = z.object({
   WHATSAPP_BAILEYS_USE_PAIRING_CODE: booleanFromString(false),
   WHATSAPP_BAILEYS_PAIRING_PHONE_NUMBER: z.string().optional(),
   WHATSAPP_MESSAGE_PREFIX: z.string().default("Novo lead de Discovery"),
+  META_WEBHOOK_VERIFY_TOKEN: z.string().trim().optional(),
+  META_APP_SECRET: z.string().trim().optional(),
   EMAIL_NOTIFICATIONS_ENABLED: booleanFromString(false),
   EMAIL_AUTO_REPLY_ENABLED: booleanFromString(false),
   EMAIL_PROVIDER: z.enum(["zoho-smtp"]).default("zoho-smtp"),

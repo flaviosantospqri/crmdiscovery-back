@@ -5,6 +5,7 @@ import path from "node:path";
 import { z } from "zod";
 import { env } from "./config/env.js";
 import { getEmailStatus } from "./integrations/email.js";
+import { whatsappMetaWebhookRouter } from "./integrations/whatsapp-meta-webhook.js";
 import { getWhatsappQrCodeDataUrl, getWhatsappStatus } from "./integrations/whatsapp.js";
 import {
   adminLeadQuerySchema,
@@ -81,6 +82,14 @@ import {
 } from "./modules/crm/whatsapp-chat.service.js";
 
 export const app = express();
+
+// Meta signatures are calculated over the exact request bytes, so this route
+// must receive the raw body before the app-wide JSON parser runs.
+app.use(
+  "/api/integrations/whatsapp/meta/webhook",
+  express.raw({ type: "application/json", limit: "1mb" }),
+  whatsappMetaWebhookRouter,
+);
 
 app.use(
   cors({

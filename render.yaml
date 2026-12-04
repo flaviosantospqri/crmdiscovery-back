@@ -38,6 +38,10 @@ services:
         sync: false
       - key: WHATSAPP_MESSAGE_PREFIX
         sync: false
+      - key: META_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
       - key: EMAIL_NOTIFICATIONS_ENABLED
         sync: false
       - key: EMAIL_FROM

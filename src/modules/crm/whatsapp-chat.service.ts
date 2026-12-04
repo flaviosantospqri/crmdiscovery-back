@@ -40,7 +40,7 @@ function directRemoteJid(message: WAMessage) {
   return jid;
 }
 
-async function findLeadId(remoteJid: string) {
+export async function findLeadIdByWhatsappJid(remoteJid: string) {
   const digits = remoteJid.split("@")[0].replace(/\D/g, "");
   if (!digits || remoteJid.endsWith("@lid")) return null;
   const result = await pool.query<{ id: string }>(
@@ -73,7 +73,7 @@ async function persistBaileysMessage(message: WAMessage, receivedLive: boolean) 
   if (!remoteJid || !providerMessageId || !content) return;
   const direction = message.key.fromMe ? "outbound" : "inbound";
   const messageAt = timestamp(message.messageTimestamp);
-  const leadId = await findLeadId(remoteJid);
+  const leadId = await findLeadIdByWhatsappJid(remoteJid);
 
   if (direction === "outbound") {
     const adopted = await pool.query(
@@ -201,7 +201,7 @@ export async function sendWhatsappConversationMessage(remoteJid: string, content
     throw new Error("Conversa individual de WhatsApp inválida.");
   }
   const id = randomUUID();
-  const leadId = await findLeadId(remoteJid);
+  const leadId = await findLeadIdByWhatsappJid(remoteJid);
   const created = await pool.query(
     `INSERT INTO crm_whatsapp_messages (id,remote_jid,lead_id,direction,content,status,owner_name)
      VALUES ($1,$2,$3,'outbound',$4,'sending',$5)
