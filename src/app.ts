@@ -1,6 +1,6 @@
 import cors from "cors";
 import express from "express";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { env } from "./config/env.js";
@@ -101,25 +101,6 @@ app.use(
 );
 app.use(express.json());
 
-const integrationEmailSchema = z.object({
-  fromName: z.string().trim().min(1).max(160),
-  from: z.string().trim().email().max(320),
-  replyTo: z.string().trim().email().max(320).optional().or(z.literal("")),
-  host: z.string().trim().min(1).max(255),
-  port: z.coerce.number().int().positive().max(65535),
-  secure: z.boolean(),
-  user: z.string().trim().email().max(320),
-  password: z.string().max(500).optional().default(""),
-});
-
-async function updateEnvironment(values: Record<string, string>) {
-  const file = path.resolve(process.cwd(), ".env");
-  const current = await readFile(file, "utf8");
-  const lines = current.split(/\r?\n/);
-  const remaining = lines.filter((line) => !Object.keys(values).some((key) => line.startsWith(`${key}=`)));
-  await writeFile(file, `${remaining.filter(Boolean).join("\n")}\n${Object.entries(values).map(([key, value]) => `${key}=${value.replaceAll("\n", "")}`).join("\n")}\n`, "utf8");
-}
-
 function restartAfterResponse() {
   setTimeout(() => process.exit(0), 400);
 }
@@ -218,28 +199,6 @@ app.get("/api/admin/whatsapp/qr", requireAdminAuth, (_request, response) => {
     email: getEmailStatus(),
     whatsapp: getConfiguredWhatsappStatus(),
   });
-});
-
-app.put("/api/admin/integrations/email", requireAdminAuth, async (request, response) => {
-  const parsed = integrationEmailSchema.safeParse(request.body);
-  if (!parsed.success) { response.status(400).json({ message: "Configuração de e-mail inválida.", issues: parsed.error.flatten() }); return; }
-  const value = parsed.data;
-  try {
-    const changes: Record<string, string> = {
-      EMAIL_NOTIFICATIONS_ENABLED: "true",
-      EMAIL_FROM_NAME: value.fromName,
-      EMAIL_FROM: value.from,
-      EMAIL_REPLY_TO: value.replyTo || value.from,
-      ZOHO_SMTP_HOST: value.host,
-      ZOHO_SMTP_PORT: String(value.port),
-      ZOHO_SMTP_SECURE: String(value.secure),
-      ZOHO_SMTP_USER: value.user,
-    };
-    if (value.password) changes.ZOHO_SMTP_PASS = value.password;
-    await updateEnvironment(changes);
-    response.json({ message: "Configuração salva. O serviço será reiniciado para aplicar o novo SMTP." });
-    restartAfterResponse();
-  } catch (error) { response.status(500).json({ message: error instanceof Error ? error.message : "Não foi possível salvar a configuração." }); }
 });
 
 app.post("/api/admin/integrations/whatsapp/reset", requireAdminAuth, async (_request, response) => {

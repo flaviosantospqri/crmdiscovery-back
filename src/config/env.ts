@@ -40,17 +40,25 @@ const envSchema = z.object({
   META_GRAPH_API_VERSION: z.string().trim().default("v27.0"),
   EMAIL_NOTIFICATIONS_ENABLED: booleanFromString(false),
   EMAIL_AUTO_REPLY_ENABLED: booleanFromString(false),
-  EMAIL_PROVIDER: z.enum(["zoho-smtp"]).default("zoho-smtp"),
+  EMAIL_PROVIDER: z.enum(["zoho-mail-api", "zoho-smtp"]).default("zoho-mail-api"),
   EMAIL_FROM_NAME: z.string().trim().optional(),
   EMAIL_FROM: z.string().trim().optional(),
   EMAIL_REPLY_TO: z.string().trim().optional(),
   EMAIL_INTERNAL_TO: z.string().trim().optional(),
   EMAIL_SUBJECT_PREFIX: z.string().default("Novo lead Discovery"),
+  ZOHO_MAIL_API_BASE_URL: z.string().url().default("https://mail.zoho.com"),
+  ZOHO_ACCOUNTS_BASE_URL: z.string().url().default("https://accounts.zoho.com"),
+  ZOHO_MAIL_ACCOUNT_ID: z.string().trim().optional(),
+  ZOHO_OAUTH_CLIENT_ID: z.string().trim().optional(),
+  ZOHO_OAUTH_CLIENT_SECRET: z.string().trim().optional(),
+  ZOHO_OAUTH_REFRESH_TOKEN: z.string().trim().optional(),
+  // Legacy SMTP variables remain available to local-only outreach scripts.
+  // The CRM API itself sends through Zoho Mail API over HTTPS.
   ZOHO_SMTP_HOST: z.string().default("smtp.zoho.com"),
   ZOHO_SMTP_PORT: z.coerce.number().int().positive().default(587),
   ZOHO_SMTP_SECURE: booleanFromString(false),
   ZOHO_SMTP_USER: z.string().trim().optional(),
-  ZOHO_SMTP_PASS: z.string().trim().optional(),
+  ZOHO_SMTP_PASS: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

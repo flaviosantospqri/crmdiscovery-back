@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
-import nodemailer from "nodemailer";
 import { env } from "../config/env.js";
 import type { LeadRecord } from "../modules/leads/lead.repository.js";
 
-const EMAIL_PROVIDER = "zoho-smtp";
+const EMAIL_PROVIDER = "zoho-mail-api";
 
 export type EmailNotificationResult =
   | {
@@ -23,18 +22,10 @@ export type EmailNotificationResult =
       responseBody?: unknown;
     };
 
-let transporter: nodemailer.Transporter | null = null;
+let cachedAccessToken: { value: string; expiresAt: number } | null = null;
 
-function formatMailboxAddress(name: string | undefined, email: string | undefined) {
-  if (!email) {
-    return undefined;
-  }
-
-  if (!name) {
-    return email;
-  }
-
-  return `"${name.replaceAll('"', '\\"')}" <${email}>`;
+function isZohoMailApiConfigured() {
+  return Boolean(env.EMAIL_FROM && env.ZOHO_MAIL_ACCOUNT_ID && env.ZOHO_OAUTH_CLIENT_ID && env.ZOHO_OAUTH_CLIENT_SECRET && env.ZOHO_OAUTH_REFRESH_TOKEN);
 }
 
 function getInternalRecipients() {
@@ -45,25 +36,74 @@ function getInternalRecipients() {
 }
 
 function isEmailConfigured() {
-  return Boolean(env.EMAIL_FROM && env.ZOHO_SMTP_USER && env.ZOHO_SMTP_PASS && getInternalRecipients().length);
+  return isZohoMailApiConfigured() && getInternalRecipients().length > 0;
 }
 
-function getTransporter() {
-  if (transporter) {
-    return transporter;
+async function getZohoAccessToken(forceRefresh = false) {
+  if (!forceRefresh && cachedAccessToken && cachedAccessToken.expiresAt > Date.now() + 60_000) return cachedAccessToken.value;
+  if (!env.ZOHO_OAUTH_CLIENT_ID || !env.ZOHO_OAUTH_CLIENT_SECRET || !env.ZOHO_OAUTH_REFRESH_TOKEN) {
+    throw new Error("Zoho Mail API OAuth credentials are not configured");
   }
-
-  transporter = nodemailer.createTransport({
-    host: env.ZOHO_SMTP_HOST,
-    port: env.ZOHO_SMTP_PORT,
-    secure: env.ZOHO_SMTP_SECURE,
-    auth: {
-      user: env.ZOHO_SMTP_USER,
-      pass: env.ZOHO_SMTP_PASS,
-    },
+  const tokenUrl = new URL("/oauth/v2/token", env.ZOHO_ACCOUNTS_BASE_URL);
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: env.ZOHO_OAUTH_REFRESH_TOKEN,
+    client_id: env.ZOHO_OAUTH_CLIENT_ID,
+    client_secret: env.ZOHO_OAUTH_CLIENT_SECRET,
   });
+  const response = await fetch(tokenUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body,
+    signal: AbortSignal.timeout(15_000),
+  });
+  const raw = await response.text();
+  let payload: { access_token?: string; expires_in?: number; expires_in_sec?: number; error?: string } = {};
+  try { payload = JSON.parse(raw) as typeof payload; } catch { /* Report a status-based error below. */ }
+  if (!response.ok || !payload.access_token) {
+    throw new Error(`Zoho OAuth token refresh failed: ${payload.error || `HTTP ${response.status}`}`);
+  }
+  const lifetimeSeconds = Number(payload.expires_in_sec || payload.expires_in || 3600);
+  cachedAccessToken = { value: payload.access_token, expiresAt: Date.now() + lifetimeSeconds * 1000 };
+  return payload.access_token;
+}
 
-  return transporter;
+async function sendZohoMailApi(params: { to: string; subject: string; content: string; mailFormat: "html" | "plaintext" }) {
+  if (!env.ZOHO_MAIL_ACCOUNT_ID || !env.EMAIL_FROM) throw new Error("Zoho Mail API sender account is not configured");
+  const apiUrl = new URL(`/api/accounts/${encodeURIComponent(env.ZOHO_MAIL_ACCOUNT_ID)}/messages`, env.ZOHO_MAIL_API_BASE_URL);
+  const requestBody = {
+    fromAddress: env.EMAIL_FROM,
+    toAddress: params.to,
+    subject: params.subject,
+    content: params.content,
+    mailFormat: params.mailFormat,
+    askReceipt: "no",
+  };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const accessToken = await getZohoAccessToken(attempt > 0);
+    const response = await fetch(apiUrl, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Zoho-oauthtoken ${accessToken}` },
+      body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const raw = await response.text();
+    if (response.status === 401 && attempt === 0) {
+      cachedAccessToken = null;
+      continue;
+    }
+    if (!response.ok) throw new Error(`Zoho Mail API returned HTTP ${response.status}: ${raw.slice(0, 600)}`);
+    let parsed: unknown = null;
+    try { parsed = raw ? JSON.parse(raw) as unknown : null; } catch { parsed = raw; }
+    if (parsed && typeof parsed === "object") {
+      const status = (parsed as { status?: { code?: unknown; description?: unknown } }).status;
+      if (status && typeof status.code === "number" && status.code !== 200 && status.code !== 201) {
+        throw new Error(`Zoho Mail API rejected the message (${status.code}): ${String(status.description || raw).slice(0, 600)}`);
+      }
+    }
+    return parsed;
+  }
+  throw new Error("Zoho Mail API authorization failed after refreshing the access token");
 }
 
 function escapeHtml(value: string) {
@@ -186,15 +226,18 @@ export function getEmailStatus() {
     enabled: env.EMAIL_NOTIFICATIONS_ENABLED,
     provider: env.EMAIL_NOTIFICATIONS_ENABLED ? EMAIL_PROVIDER : "disabled",
     configured: isEmailConfigured(),
+    commercialConfigured: isZohoMailApiConfigured(),
     internalRecipients: getInternalRecipients().length,
     autoReplyEnabled: env.EMAIL_AUTO_REPLY_ENABLED,
     fromName: env.EMAIL_FROM_NAME || "",
     from: env.EMAIL_FROM || "",
     replyTo: env.EMAIL_REPLY_TO || "",
-    host: env.ZOHO_SMTP_HOST,
-    port: env.ZOHO_SMTP_PORT,
-    secure: env.ZOHO_SMTP_SECURE,
-    user: env.ZOHO_SMTP_USER || "",
+    apiBaseUrl: env.ZOHO_MAIL_API_BASE_URL,
+    accountConfigured: Boolean(env.ZOHO_MAIL_ACCOUNT_ID),
+    oauthConfigured: Boolean(env.ZOHO_OAUTH_CLIENT_ID && env.ZOHO_OAUTH_CLIENT_SECRET && env.ZOHO_OAUTH_REFRESH_TOKEN),
+    oauthClientConfigured: Boolean(env.ZOHO_OAUTH_CLIENT_ID),
+    oauthSecretConfigured: Boolean(env.ZOHO_OAUTH_CLIENT_SECRET),
+    oauthRefreshTokenConfigured: Boolean(env.ZOHO_OAUTH_REFRESH_TOKEN),
   };
 }
 
@@ -211,28 +254,25 @@ export async function notifyInternalLeadEmail(lead: LeadRecord): Promise<EmailNo
     return {
       provider: EMAIL_PROVIDER,
       status: "skipped",
-      reason: "Configure EMAIL_FROM, EMAIL_INTERNAL_TO, ZOHO_SMTP_USER and ZOHO_SMTP_PASS",
+      reason: "Configure EMAIL_FROM, EMAIL_INTERNAL_TO, ZOHO_MAIL_ACCOUNT_ID and Zoho OAuth credentials",
     };
   }
 
   try {
-    const info = await getTransporter().sendMail({
-      from: formatMailboxAddress(env.EMAIL_FROM_NAME, env.EMAIL_FROM),
-      to: getInternalRecipients(),
-      replyTo: formatMailboxAddress(undefined, env.EMAIL_REPLY_TO || lead.email),
-      subject: `${env.EMAIL_SUBJECT_PREFIX}: ${lead.fullName} | ${lead.companyName}`,
-      text: buildLeadSummaryLines(lead).join("\n"),
-      html: buildInternalLeadHtml(lead),
-    });
+    const responseBody = [];
+    for (const recipient of getInternalRecipients()) {
+      responseBody.push(await sendZohoMailApi({
+        to: recipient,
+        subject: `${env.EMAIL_SUBJECT_PREFIX}: ${lead.fullName} | ${lead.companyName}`,
+        content: buildInternalLeadHtml(lead),
+        mailFormat: "html",
+      }));
+    }
 
     return {
       provider: EMAIL_PROVIDER,
       status: "sent",
-      responseBody: {
-        messageId: info.messageId,
-        accepted: info.accepted,
-        rejected: info.rejected,
-      },
+      responseBody,
     };
   } catch (error) {
     return {
@@ -252,38 +292,26 @@ export async function sendLeadAutoReply(lead: LeadRecord): Promise<EmailNotifica
     };
   }
 
-  if (!env.EMAIL_FROM || !env.ZOHO_SMTP_USER || !env.ZOHO_SMTP_PASS) {
+  if (!isZohoMailApiConfigured()) {
     return {
       provider: EMAIL_PROVIDER,
       status: "skipped",
-      reason: "Configure EMAIL_FROM, ZOHO_SMTP_USER and ZOHO_SMTP_PASS",
+      reason: "Configure EMAIL_FROM, ZOHO_MAIL_ACCOUNT_ID and Zoho OAuth credentials",
     };
   }
 
   try {
-    const info = await getTransporter().sendMail({
-      from: formatMailboxAddress(env.EMAIL_FROM_NAME, env.EMAIL_FROM),
+    const responseBody = await sendZohoMailApi({
       to: lead.email,
-      replyTo: formatMailboxAddress(undefined, env.EMAIL_REPLY_TO || env.EMAIL_FROM),
       subject: "Recebemos sua solicitação de proposta",
-      text: [
-        `Olá, ${lead.fullName}.`,
-        "",
-        "Recebemos sua solicitação de proposta e vamos analisar o contexto enviado para retornar os próximos passos.",
-        `Empresa informada: ${lead.companyName}`,
-        `Modalidade: ${lead.serviceType}`,
-      ].join("\n"),
-      html: buildAutoReplyHtml(lead),
+      content: buildAutoReplyHtml(lead),
+      mailFormat: "html",
     });
 
     return {
       provider: EMAIL_PROVIDER,
       status: "sent",
-      responseBody: {
-        messageId: info.messageId,
-        accepted: info.accepted,
-        rejected: info.rejected,
-      },
+      responseBody,
     };
   } catch (error) {
     return {
@@ -303,17 +331,19 @@ export async function sendCommercialEmail(params: {
   const attemptId = randomUUID();
   const startedAt = Date.now();
 
-  if (!env.EMAIL_NOTIFICATIONS_ENABLED || !env.EMAIL_FROM || !env.ZOHO_SMTP_USER || !env.ZOHO_SMTP_PASS) {
+  if (!env.EMAIL_NOTIFICATIONS_ENABLED || !isZohoMailApiConfigured()) {
     console.info(JSON.stringify({
       scope: "crm_email",
       event: "provider_send_skipped",
       attemptId,
       ...params.logContext,
-      reason: "commercial_email_not_configured",
+      reason: "zoho_mail_api_not_configured_or_disabled",
       enabled: env.EMAIL_NOTIFICATIONS_ENABLED,
       hasFrom: Boolean(env.EMAIL_FROM),
-      hasSmtpUser: Boolean(env.ZOHO_SMTP_USER),
-      hasSmtpPassword: Boolean(env.ZOHO_SMTP_PASS),
+      hasAccountId: Boolean(env.ZOHO_MAIL_ACCOUNT_ID),
+      hasOAuthClientId: Boolean(env.ZOHO_OAUTH_CLIENT_ID),
+      hasOAuthClientSecret: Boolean(env.ZOHO_OAUTH_CLIENT_SECRET),
+      hasOAuthRefreshToken: Boolean(env.ZOHO_OAUTH_REFRESH_TOKEN),
       durationMs: Date.now() - startedAt,
     }));
     return { provider: EMAIL_PROVIDER, status: "skipped" as const, reason: "Commercial email is not configured" };
@@ -325,19 +355,16 @@ export async function sendCommercialEmail(params: {
     attemptId,
     ...params.logContext,
     provider: EMAIL_PROVIDER,
-    host: env.ZOHO_SMTP_HOST,
-    port: env.ZOHO_SMTP_PORT,
-    secure: env.ZOHO_SMTP_SECURE,
+    apiHost: new URL(env.ZOHO_MAIL_API_BASE_URL).host,
+    accountIdConfigured: Boolean(env.ZOHO_MAIL_ACCOUNT_ID),
   }));
 
   try {
-    const info = await getTransporter().sendMail({
-      from: formatMailboxAddress(env.EMAIL_FROM_NAME, env.EMAIL_FROM),
+    const responseBody = await sendZohoMailApi({
       to: params.to,
-      replyTo: formatMailboxAddress(undefined, env.EMAIL_REPLY_TO || env.EMAIL_FROM),
       subject: params.subject,
-      html: params.html,
-      text: params.html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(),
+      content: params.html,
+      mailFormat: "html",
     });
 
     console.info(JSON.stringify({
@@ -347,39 +374,35 @@ export async function sendCommercialEmail(params: {
       ...params.logContext,
       provider: EMAIL_PROVIDER,
       status: "sent",
-      acceptedCount: info.accepted.length,
-      rejectedCount: info.rejected.length,
       durationMs: Date.now() - startedAt,
     }));
-    return { provider: EMAIL_PROVIDER, status: "sent" as const, messageId: info.messageId };
+    return { provider: EMAIL_PROVIDER, status: "sent" as const, messageId: extractZohoMessageId(responseBody) };
   } catch (error) {
-    const smtpError = error as Error & {
-      code?: string;
-      command?: string;
-      syscall?: string;
-      address?: string;
-      port?: number;
-      responseCode?: number;
-    };
     console.error(JSON.stringify({
       scope: "crm_email",
       event: "provider_send_failed",
       attemptId,
       ...params.logContext,
       provider: EMAIL_PROVIDER,
-      host: env.ZOHO_SMTP_HOST,
-      port: env.ZOHO_SMTP_PORT,
-      secure: env.ZOHO_SMTP_SECURE,
-      errorName: smtpError.name,
-      errorCode: smtpError.code,
-      errorCommand: smtpError.command,
-      errorSyscall: smtpError.syscall,
-      errorAddress: smtpError.address,
-      errorPort: smtpError.port,
-      smtpResponseCode: smtpError.responseCode,
+      apiHost: new URL(env.ZOHO_MAIL_API_BASE_URL).host,
+      errorName: error instanceof Error ? error.name : "UnknownError",
       errorMessage: describeError(error),
       durationMs: Date.now() - startedAt,
     }));
     return { provider: EMAIL_PROVIDER, status: "failed" as const, errorMessage: describeError(error) };
   }
+}
+
+function extractZohoMessageId(responseBody: unknown) {
+  if (!responseBody || typeof responseBody !== "object") return undefined;
+  const data = (responseBody as { data?: unknown }).data;
+  if (Array.isArray(data) && data[0] && typeof data[0] === "object") {
+    const messageId = (data[0] as { messageId?: unknown }).messageId;
+    return typeof messageId === "string" ? messageId : undefined;
+  }
+  if (data && typeof data === "object") {
+    const messageId = (data as { messageId?: unknown }).messageId;
+    return typeof messageId === "string" ? messageId : undefined;
+  }
+  return undefined;
 }
