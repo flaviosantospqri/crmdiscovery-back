@@ -5,7 +5,9 @@ import {
   whatsappChatEvents,
 } from "../../integrations/whatsapp.js";
 import {
+  downloadConfiguredWhatsappMedia,
   markConfiguredWhatsappMessagesRead,
+  sendConfiguredWhatsappChatMedia,
   sendConfiguredWhatsappChatMessage,
 } from "../../integrations/whatsapp-cloud-api.js";
 
@@ -65,6 +67,10 @@ function mapMessage(row: ChatRow) {
     errorMessage: row.error_message,
     ownerName: row.owner_name,
     createdAt: (row.message_at as Date).toISOString(),
+    mediaType: row.media_type || null,
+    mediaMimeType: row.media_mime_type || null,
+    mediaFilename: row.media_filename || null,
+    hasMedia: Boolean(row.media_id),
   };
 }
 
@@ -178,13 +184,23 @@ export async function listWhatsappConversations() {
 
 export async function listWhatsappMessages(remoteJid: string) {
   const { rows } = await pool.query(
-    `SELECT id,remote_jid,content,direction,status,error_message,owner_name,message_at
-     FROM (SELECT id,remote_jid,content,direction,status,error_message,owner_name,message_at
+    `SELECT id,remote_jid,content,direction,status,error_message,owner_name,message_at,media_id,media_type,media_mime_type,media_filename
+     FROM (SELECT id,remote_jid,content,direction,status,error_message,owner_name,message_at,media_id,media_type,media_mime_type,media_filename
            FROM crm_whatsapp_messages WHERE remote_jid=$1 ORDER BY message_at DESC LIMIT 300) recent
      ORDER BY message_at ASC`,
     [remoteJid],
   );
   return rows.map(mapMessage);
+}
+
+export async function getWhatsappMedia(remoteJid: string, messageId: string) {
+  const result = await pool.query<{ media_id: string | null }>(
+    `SELECT media_id FROM crm_whatsapp_messages WHERE remote_jid=$1 AND id=$2`,
+    [remoteJid, messageId],
+  );
+  const mediaId = result.rows[0]?.media_id;
+  if (!mediaId) return null;
+  return downloadConfiguredWhatsappMedia(mediaId);
 }
 
 export async function markWhatsappConversationRead(remoteJid: string) {
@@ -227,6 +243,43 @@ export async function sendWhatsappConversationMessage(remoteJid: string, content
        VALUES ($1,'whatsapp_sent',$2,$3,$4)`,
       [leadId, sent ? "WhatsApp enviado" : "Falha ao enviar WhatsApp", content, ownerName],
     );
+    await pool.query(`UPDATE leads SET last_interaction_at=NOW() WHERE id=$1`, [leadId]);
+  }
+  return mapMessage(updated.rows[0] ?? created.rows[0]);
+}
+
+export async function sendWhatsappConversationMedia(
+  remoteJid: string,
+  file: Buffer,
+  mimeType: string,
+  fileName: string,
+  kind: "image" | "video" | "audio" | "document",
+  ownerName: string,
+) {
+  if (remoteJid.endsWith("@g.us") || remoteJid.endsWith("@broadcast") || !/^\d{8,20}@s\.whatsapp\.net$/.test(remoteJid)) {
+    throw new Error("Conversa individual de WhatsApp inválida.");
+  }
+  const id = randomUUID();
+  const leadId = await findLeadIdByWhatsappJid(remoteJid);
+  const content = `[${kind === "document" ? "Documento" : kind === "audio" ? "Áudio" : kind === "video" ? "Vídeo" : "Imagem"}${fileName ? `: ${fileName}` : ""}]`;
+  const created = await pool.query(
+    `INSERT INTO crm_whatsapp_messages (id,remote_jid,lead_id,direction,content,status,owner_name,media_type,media_mime_type,media_filename)
+     VALUES ($1,$2,$3,'outbound',$4,'sending',$5,$6,$7,$8)
+     RETURNING id,remote_jid,content,direction,status,error_message,owner_name,message_at,media_id,media_type,media_mime_type,media_filename`,
+    [id, remoteJid, leadId, content, ownerName, kind, mimeType, fileName],
+  );
+  const result = await sendConfiguredWhatsappChatMedia(remoteJid, file, mimeType, fileName, kind);
+  const sent = result.status === "sent";
+  const body = sent ? result.responseBody as { messages?: Array<{ id?: string }>; mediaId?: string } : null;
+  const providerMessageId = body?.messages?.[0]?.id ?? null;
+  const errorMessage = result.status === "failed" ? result.errorMessage : result.status === "skipped" ? result.reason : null;
+  const updated = await pool.query(
+    `UPDATE crm_whatsapp_messages SET provider_message_id=$1,media_id=$2,status=$3,error_message=$4,message_at=NOW()
+     WHERE id=$5 RETURNING id,remote_jid,content,direction,status,error_message,owner_name,message_at,media_id,media_type,media_mime_type,media_filename`,
+    [providerMessageId, body?.mediaId ?? null, sent ? "sent" : "failed", errorMessage, id],
+  );
+  if (leadId) {
+    await pool.query(`INSERT INTO crm_interactions (lead_id,type,summary,content,owner_name) VALUES ($1,$2,$3,$4,$5)`, [leadId, sent ? "whatsapp_sent" : "whatsapp_sent", sent ? "Mídia enviada pelo WhatsApp" : "Falha ao enviar mídia pelo WhatsApp", content, ownerName]);
     await pool.query(`UPDATE leads SET last_interaction_at=NOW() WHERE id=$1`, [leadId]);
   }
   return mapMessage(updated.rows[0] ?? created.rows[0]);

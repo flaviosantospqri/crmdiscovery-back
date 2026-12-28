@@ -12,6 +12,7 @@ const META_PROVIDER = "meta-whatsapp-cloud-api";
 
 type GraphMessageResponse = {
   messages?: Array<{ id?: string }>;
+  id?: string;
   error?: {
     message?: string;
     error_user_title?: string;
@@ -22,6 +23,66 @@ type GraphMessageResponse = {
 
 function metaConfigured() {
   return Boolean(env.META_ACCESS_TOKEN && env.META_PHONE_NUMBER_ID);
+}
+
+type MetaMediaKind = "image" | "video" | "audio" | "document";
+
+export async function sendConfiguredWhatsappChatMedia(
+  remoteJid: string,
+  file: Buffer,
+  mimeType: string,
+  fileName: string,
+  kind: MetaMediaKind,
+): Promise<NotificationResult> {
+  if (env.WHATSAPP_PROVIDER !== "meta") {
+    return { provider: "baileys", status: "failed", errorMessage: "Envio de anexos pelo chat está disponível apenas na integração oficial Meta." };
+  }
+  if (!env.WHATSAPP_NOTIFICATIONS_ENABLED) return { provider: META_PROVIDER, status: "skipped", reason: "O envio do WhatsApp está desativado" };
+  if (!metaConfigured()) return { provider: META_PROVIDER, status: "failed", errorMessage: "Configure META_ACCESS_TOKEN e META_PHONE_NUMBER_ID no Render." };
+  const to = normalizeRecipient(remoteJid);
+  if (!/^\d{8,20}$/.test(to)) return { provider: META_PROVIDER, status: "failed", errorMessage: "O destinatário não tem um número de WhatsApp válido." };
+
+  try {
+    const uploadForm = new FormData();
+    uploadForm.set("messaging_product", "whatsapp");
+    uploadForm.set("file", new Blob([new Uint8Array(file)], { type: mimeType }), fileName);
+    const uploadResponse = await fetch(`https://graph.facebook.com/${env.META_GRAPH_API_VERSION}/${env.META_PHONE_NUMBER_ID}/media`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.META_ACCESS_TOKEN}` },
+      body: uploadForm,
+    });
+    const upload = await uploadResponse.json() as GraphMessageResponse;
+    if (!uploadResponse.ok || !upload.id) return { provider: META_PROVIDER, status: "failed", errorMessage: metaErrorText(upload), responseBody: upload };
+
+    const sendResponse = await fetch(`https://graph.facebook.com/${env.META_GRAPH_API_VERSION}/${env.META_PHONE_NUMBER_ID}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.META_ACCESS_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to,
+        type: kind,
+        [kind]: { id: upload.id, ...(kind === "document" ? { filename: fileName } : {}) },
+      }),
+    });
+    const sent = await sendResponse.json() as GraphMessageResponse;
+    if (!sendResponse.ok || !sent.messages?.[0]?.id) return { provider: META_PROVIDER, status: "failed", errorMessage: metaErrorText(sent), responseBody: sent };
+    return { provider: META_PROVIDER, status: "sent", responseBody: { messages: sent.messages, mediaId: upload.id } };
+  } catch (error) {
+    return { provider: META_PROVIDER, status: "failed", errorMessage: error instanceof Error ? error.message : "Não foi possível enviar a mídia pela API da Meta." };
+  }
+}
+
+export async function downloadConfiguredWhatsappMedia(mediaId: string) {
+  if (env.WHATSAPP_PROVIDER !== "meta" || !metaConfigured()) throw new Error("A integração de mídia da Meta não está configurada.");
+  const metadataResponse = await fetch(`https://graph.facebook.com/${env.META_GRAPH_API_VERSION}/${encodeURIComponent(mediaId)}`, {
+    headers: { Authorization: `Bearer ${env.META_ACCESS_TOKEN}` },
+  });
+  const metadata = await metadataResponse.json() as { url?: string; mime_type?: string; error?: GraphMessageResponse["error"] };
+  if (!metadataResponse.ok || !metadata.url) throw new Error(metaErrorText({ error: metadata.error }));
+  const mediaResponse = await fetch(metadata.url, { headers: { Authorization: `Bearer ${env.META_ACCESS_TOKEN}` } });
+  if (!mediaResponse.ok) throw new Error(`Meta ${mediaResponse.status}: não foi possível baixar a mídia.`);
+  return { mimeType: mediaResponse.headers.get("content-type") || metadata.mime_type || "application/octet-stream", buffer: Buffer.from(await mediaResponse.arrayBuffer()) };
 }
 
 function metaErrorText(body: GraphMessageResponse) {

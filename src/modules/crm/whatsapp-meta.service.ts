@@ -7,9 +7,11 @@ type MetaWebhookMessage = {
   timestamp?: string;
   type?: string;
   text?: { body?: string };
-  image?: { caption?: string };
-  video?: { caption?: string };
-  document?: { filename?: string; caption?: string };
+  image?: { id?: string; mime_type?: string; caption?: string };
+  video?: { id?: string; mime_type?: string; caption?: string };
+  audio?: { id?: string; mime_type?: string; voice?: boolean };
+  document?: { id?: string; mime_type?: string; filename?: string; caption?: string };
+  sticker?: { id?: string; mime_type?: string; animated?: boolean };
   interactive?: {
     button_reply?: { title?: string };
     list_reply?: { title?: string };
@@ -60,6 +62,16 @@ function messageContent(message: MetaWebhookMessage) {
   return `[Mensagem ${type}]`;
 }
 
+function mediaDetails(message: MetaWebhookMessage) {
+  const type = message.type;
+  if (type === "image" && message.image?.id) return { id: message.image.id, type, mime: message.image.mime_type || "image/jpeg", filename: null };
+  if (type === "video" && message.video?.id) return { id: message.video.id, type, mime: message.video.mime_type || "video/mp4", filename: null };
+  if ((type === "audio" || type === "voice") && message.audio?.id) return { id: message.audio.id, type: "audio", mime: message.audio.mime_type || "audio/ogg", filename: null };
+  if (type === "document" && message.document?.id) return { id: message.document.id, type, mime: message.document.mime_type || "application/octet-stream", filename: message.document.filename || null };
+  if (type === "sticker" && message.sticker?.id) return { id: message.sticker.id, type, mime: message.sticker.mime_type || "image/webp", filename: null };
+  return null;
+}
+
 function contactNameFor(value: MetaWebhookValue, waId: string) {
   return value.contacts?.find((contact) => contact.wa_id === waId)?.profile?.name ?? null;
 }
@@ -74,13 +86,14 @@ async function persistInboundMessage(value: MetaWebhookValue, message: MetaWebho
   const leadId = await findLeadIdByWhatsappJid(remoteJid);
   const contactName = contactNameFor(value, waId);
   const messageAt = timestamp(message.timestamp);
+  const media = mediaDetails(message);
   const inserted = await pool.query(
     `INSERT INTO crm_whatsapp_messages
-      (remote_jid, provider_message_id, lead_id, contact_name, direction, content, status, message_at)
-     VALUES ($1,$2,$3,$4,'inbound',$5,'received',$6)
+      (remote_jid, provider_message_id, lead_id, contact_name, direction, content, status, message_at, media_id, media_type, media_mime_type, media_filename)
+     VALUES ($1,$2,$3,$4,'inbound',$5,'received',$6,$7,$8,$9,$10)
      ON CONFLICT DO NOTHING
      RETURNING id`,
-    [remoteJid, providerMessageId, leadId, contactName, content, messageAt],
+    [remoteJid, providerMessageId, leadId, contactName, content, messageAt, media?.id || null, media?.type || null, media?.mime || null, media?.filename || null],
   );
 
   if (!inserted.rowCount || !leadId) return;

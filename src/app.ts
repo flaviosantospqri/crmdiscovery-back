@@ -78,8 +78,10 @@ import {
 import {
   listWhatsappConversations,
   listWhatsappMessages,
+  getWhatsappMedia,
   markWhatsappConversationRead,
   sendWhatsappConversationMessage,
+  sendWhatsappConversationMedia,
 } from "./modules/crm/whatsapp-chat.service.js";
 
 export const app = express();
@@ -408,6 +410,19 @@ app.get("/api/admin/crm/whatsapp/conversations/:remoteJid/messages", requireAdmi
     response.status(500).json({ message: "Não foi possível carregar as mensagens desta conversa." });
   }
 });
+app.get("/api/admin/crm/whatsapp/conversations/:remoteJid/messages/:messageId/media", requireAdminAuth, async (request,response)=>{
+  const target=whatsappRemoteJidSchema.safeParse(request.params.remoteJid);
+  if(!target.success){response.status(400).json({message:"Conversa WhatsApp inválida."});return;}
+  try {
+    const media=await getWhatsappMedia(target.data,String(request.params.messageId));
+    if(!media){response.status(404).json({message:"Esta mensagem não contém mídia disponível."});return;}
+    response.setHeader("Content-Type",media.mimeType);
+    response.setHeader("Cache-Control","private, max-age=300");
+    response.send(media.buffer);
+  } catch(error) {
+    response.status(502).json({message:error instanceof Error?error.message:"Não foi possível carregar a mídia do WhatsApp."});
+  }
+});
 app.post("/api/admin/crm/whatsapp/conversations/:remoteJid/read", requireAdminAuth, async (request,response)=>{
   const parsed=whatsappRemoteJidSchema.safeParse(request.params.remoteJid);
   if(!parsed.success){response.status(400).json({message:"Conversa WhatsApp inválida."});return;}
@@ -428,6 +443,20 @@ app.post("/api/admin/crm/whatsapp/conversations/:remoteJid/messages", requireAdm
     response.json({ message });
   } catch(error) {
     response.status(502).json({message:error instanceof Error ? error.message : "Não foi possível enviar a mensagem."});
+  }
+});
+app.post("/api/admin/crm/whatsapp/conversations/:remoteJid/media", requireAdminAuth, express.raw({type:["image/*","video/*","audio/*","application/*","text/*"],limit:"20mb"}), async (request,response)=>{
+  const target=whatsappRemoteJidSchema.safeParse(request.params.remoteJid);
+  if(!target.success||!Buffer.isBuffer(request.body)){response.status(400).json({message:"Conversa ou arquivo inválido."});return;}
+  const mimeType=String(request.headers["content-type"]||"application/octet-stream").split(";")[0].toLowerCase();
+  const fileName=decodeURIComponent(String(request.headers["x-file-name"]||"anexo")).replace(/[\\/\0-\x1f]/g,"_").slice(0,180)||"anexo";
+  const kind=mimeType.startsWith("image/")?"image":mimeType.startsWith("video/")?"video":mimeType.startsWith("audio/")?"audio":"document";
+  if(mimeType==="image/gif") {response.status(415).json({message:"A Meta não aceita GIF como imagem. Envie a animação convertida para MP4."});return;}
+  try {
+    const message=await sendWhatsappConversationMedia(target.data,request.body,mimeType,fileName,kind,request.adminUser?.username??"Admin");
+    response.status(message.status === "failed" ? 502 : 200).json({message});
+  } catch(error) {
+    response.status(502).json({message:error instanceof Error?error.message:"Não foi possível enviar o arquivo."});
   }
 });
 app.get("/api/admin/crm/email-templates", requireAdminAuth, async (_request,response)=>{response.json({templates:await listTemplates()});});
