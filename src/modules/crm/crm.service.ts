@@ -16,9 +16,9 @@ export async function deleteCrmLead(id: string) { const result = await pool.quer
 export async function createInteraction(id: string, input: z.infer<typeof interactionSchema>, owner: string) { await addInteraction(id, owner, input.type, input.summary, input.content); return getCrmLead(id); }
 export async function createManualCrmLead(input: z.infer<typeof manualLeadSchema>, owner: string) {
   const result = await pool.query(
-    `INSERT INTO leads (full_name, company_name, email, phone, service_type, project_stage, budget_range, desired_timeline, project_goal, challenge_description, source, conversion_type, crm_record_type, qualification_status, contact_status, temperature, pipeline_stage, job_title, city, state, owner_name)
-     VALUES ($1,$2,$3,$4,'Prospecção ativa','Não informado','Não informado','Não informado','Contato incluído pela operação comercial','Contato cadastrado manualmente',$5,'Prospecção ativa',$13,$12,$6,'cold',$7,$8,$9,$10,$11) RETURNING id`,
-    [input.fullName, input.companyName, input.email, input.phone || null, input.source, input.contactStatus || "not_contacted", input.pipelineStage || null, input.jobTitle || null, input.city || null, input.state || null, owner, input.qualificationStatus, input.recordType],
+    `INSERT INTO leads (full_name, company_name, email, phone, telephone, service_type, project_stage, budget_range, desired_timeline, project_goal, challenge_description, source, conversion_type, crm_record_type, qualification_status, contact_status, temperature, pipeline_stage, job_title, city, state, owner_name)
+     VALUES ($1,$2,$3,$4,$5,$6,'Não informado','Não informado','Não informado','Contato incluído pela operação comercial','Contato cadastrado manualmente',$7,'Prospecção ativa',$15,$14,$8,'cold',$9,$10,$11,$12,$13) RETURNING id`,
+    [input.fullName, input.companyName, input.email, input.phone || null, input.telephone || null, input.segment || "Prospecção ativa", input.source, input.contactStatus || "not_contacted", input.pipelineStage || null, input.jobTitle || null, input.city || null, input.state || null, owner, input.qualificationStatus, input.recordType],
   );
   await addInteraction(result.rows[0].id, owner, "lead_created", "Contato cadastrado manualmente");
   if (input.pipelineStage) {
