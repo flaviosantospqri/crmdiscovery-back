@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
 import { env } from "../config/env.js";
 import type { LeadRecord } from "../modules/leads/lead.repository.js";
@@ -293,10 +294,42 @@ export async function sendLeadAutoReply(lead: LeadRecord): Promise<EmailNotifica
   }
 }
 
-export async function sendCommercialEmail(params: { to: string; subject: string; html: string }) {
+export async function sendCommercialEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+  logContext?: { campaignId: string; leadId: string };
+}) {
+  const attemptId = randomUUID();
+  const startedAt = Date.now();
+
   if (!env.EMAIL_NOTIFICATIONS_ENABLED || !env.EMAIL_FROM || !env.ZOHO_SMTP_USER || !env.ZOHO_SMTP_PASS) {
+    console.info(JSON.stringify({
+      scope: "crm_email",
+      event: "provider_send_skipped",
+      attemptId,
+      ...params.logContext,
+      reason: "commercial_email_not_configured",
+      enabled: env.EMAIL_NOTIFICATIONS_ENABLED,
+      hasFrom: Boolean(env.EMAIL_FROM),
+      hasSmtpUser: Boolean(env.ZOHO_SMTP_USER),
+      hasSmtpPassword: Boolean(env.ZOHO_SMTP_PASS),
+      durationMs: Date.now() - startedAt,
+    }));
     return { provider: EMAIL_PROVIDER, status: "skipped" as const, reason: "Commercial email is not configured" };
   }
+
+  console.info(JSON.stringify({
+    scope: "crm_email",
+    event: "provider_send_started",
+    attemptId,
+    ...params.logContext,
+    provider: EMAIL_PROVIDER,
+    host: env.ZOHO_SMTP_HOST,
+    port: env.ZOHO_SMTP_PORT,
+    secure: env.ZOHO_SMTP_SECURE,
+  }));
+
   try {
     const info = await getTransporter().sendMail({
       from: formatMailboxAddress(env.EMAIL_FROM_NAME, env.EMAIL_FROM),
@@ -306,8 +339,47 @@ export async function sendCommercialEmail(params: { to: string; subject: string;
       html: params.html,
       text: params.html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(),
     });
+
+    console.info(JSON.stringify({
+      scope: "crm_email",
+      event: "provider_send_completed",
+      attemptId,
+      ...params.logContext,
+      provider: EMAIL_PROVIDER,
+      status: "sent",
+      acceptedCount: info.accepted.length,
+      rejectedCount: info.rejected.length,
+      durationMs: Date.now() - startedAt,
+    }));
     return { provider: EMAIL_PROVIDER, status: "sent" as const, messageId: info.messageId };
   } catch (error) {
+    const smtpError = error as Error & {
+      code?: string;
+      command?: string;
+      syscall?: string;
+      address?: string;
+      port?: number;
+      responseCode?: number;
+    };
+    console.error(JSON.stringify({
+      scope: "crm_email",
+      event: "provider_send_failed",
+      attemptId,
+      ...params.logContext,
+      provider: EMAIL_PROVIDER,
+      host: env.ZOHO_SMTP_HOST,
+      port: env.ZOHO_SMTP_PORT,
+      secure: env.ZOHO_SMTP_SECURE,
+      errorName: smtpError.name,
+      errorCode: smtpError.code,
+      errorCommand: smtpError.command,
+      errorSyscall: smtpError.syscall,
+      errorAddress: smtpError.address,
+      errorPort: smtpError.port,
+      smtpResponseCode: smtpError.responseCode,
+      errorMessage: describeError(error),
+      durationMs: Date.now() - startedAt,
+    }));
     return { provider: EMAIL_PROVIDER, status: "failed" as const, errorMessage: describeError(error) };
   }
 }
